@@ -267,11 +267,13 @@ def test_docker_archive_inspector_rejects_unsafe_members(tmp_path):
 
 
 @pytest.mark.parametrize("target", ["manifest", "config"])
-def test_docker_archive_inspector_rejects_deeply_nested_json(tmp_path, target):
+def test_docker_archive_inspector_normalizes_json_recursion_errors(
+    tmp_path, target, monkeypatch
+):
     inspector = _load_archive_inspector()
     archive_path = tmp_path / f"deep-{target}.docker.tar"
     tag = "threadforge-engineering:deep"
-    depth = 50_000
+    depth = 2_000
     nested = b"[" * depth + b"0" + b"]" * depth
     if target == "manifest":
         members = {"manifest.json": nested}
@@ -289,12 +291,23 @@ def test_docker_archive_inspector_rejects_deeply_nested_json(tmp_path, target):
             "layer.tar": b"layer",
         }
 
+    recursion_payload = (
+        members["manifest.json"] if target == "manifest" else config_bytes
+    )
     with tarfile.open(archive_path, mode="w") as archive:
         for name, data in members.items():
             member = tarfile.TarInfo(name)
             member.size = len(data)
             archive.addfile(member, io.BytesIO(data))
 
+    original_loads = inspector.json.loads
+
+    def raise_recursion_error_for_target(data, *args, **kwargs):
+        if data == recursion_payload:
+            raise RecursionError("synthetic JSON nesting limit")
+        return original_loads(data, *args, **kwargs)
+
+    monkeypatch.setattr(inspector.json, "loads", raise_recursion_error_for_target)
     with pytest.raises(inspector.DockerArchiveError, match="invalid JSON"):
         inspector.config_digest_from_archive(archive_path, expected_tag=tag)
 

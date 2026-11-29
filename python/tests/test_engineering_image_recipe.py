@@ -266,6 +266,39 @@ def test_docker_archive_inspector_rejects_unsafe_members(tmp_path):
         )
 
 
+@pytest.mark.parametrize("target", ["manifest", "config"])
+def test_docker_archive_inspector_rejects_deeply_nested_json(tmp_path, target):
+    inspector = _load_archive_inspector()
+    archive_path = tmp_path / f"deep-{target}.docker.tar"
+    tag = "threadforge-engineering:deep"
+    depth = 50_000
+    nested = b"[" * depth + b"0" + b"]" * depth
+    if target == "manifest":
+        members = {"manifest.json": nested}
+    else:
+        config_bytes = (
+            b'{"architecture":"amd64","os":"linux","nested":'
+            + nested
+            + b"}"
+        )
+        config_name = f"{hashlib.sha256(config_bytes).hexdigest()}.json"
+        manifest = [{"Config": config_name, "RepoTags": [tag], "Layers": ["layer.tar"]}]
+        members = {
+            "manifest.json": json.dumps(manifest).encode(),
+            config_name: config_bytes,
+            "layer.tar": b"layer",
+        }
+
+    with tarfile.open(archive_path, mode="w") as archive:
+        for name, data in members.items():
+            member = tarfile.TarInfo(name)
+            member.size = len(data)
+            archive.addfile(member, io.BytesIO(data))
+
+    with pytest.raises(inspector.DockerArchiveError, match="invalid JSON"):
+        inspector.config_digest_from_archive(archive_path, expected_tag=tag)
+
+
 def test_powershell_build_script_binds_digest_from_saved_archive_and_cleans_temp(tmp_path):
     powershell = shutil.which("pwsh")
     if powershell is None:

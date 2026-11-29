@@ -112,7 +112,7 @@ def config_digest_from_archive(archive_path: Path, *, expected_tag: str) -> str:
                     object_pairs_hook=_strict_object,
                     parse_constant=_reject_constant,
                 )
-            except (UnicodeDecodeError, json.JSONDecodeError) as error:
+            except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as error:
                 raise DockerArchiveError("Docker archive manifest is invalid JSON") from error
             if not isinstance(manifest, list) or len(manifest) != 1 or not isinstance(manifest[0], dict):
                 raise DockerArchiveError("Docker archive must contain exactly one image")
@@ -137,7 +137,7 @@ def config_digest_from_archive(archive_path: Path, *, expected_tag: str) -> str:
                     object_pairs_hook=_strict_object,
                     parse_constant=_reject_constant,
                 )
-            except (UnicodeDecodeError, json.JSONDecodeError) as error:
+            except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as error:
                 raise DockerArchiveError("Docker image config is invalid JSON") from error
             if not isinstance(config, dict) or config.get("os") != "linux" or config.get("architecture") != "amd64":
                 raise DockerArchiveError("Docker image config is not linux/amd64")

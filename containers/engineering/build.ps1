@@ -41,19 +41,44 @@ if (-not (Test-Path -LiteralPath $archiveInspector -PathType Leaf)) {
 }
 $removeArchive = [string]::IsNullOrWhiteSpace($ArchivePath)
 if ($removeArchive) {
-    $archivePath = Join-Path ([System.IO.Path]::GetTempPath()) ("threadforge-engineering-build-$PID-$([Guid]::NewGuid().ToString('N')).docker.tar")
+    $archivePath = $null
+    $archiveParent = [System.IO.Path]::GetTempPath()
+    $archiveTemporaryName = "threadforge-engineering-build-$PID-$([Guid]::NewGuid().ToString('N')).docker.tar.tmp"
 }
 else {
     $archivePath = [System.IO.Path]::GetFullPath($ArchivePath)
     if (Test-Path -LiteralPath $archivePath) {
         throw 'Engineering image archive output already exists.'
     }
-    $archiveParent = Split-Path -Parent $archivePath
+    $archiveParent = [System.IO.Path]::GetDirectoryName($archivePath)
     if (-not (Test-Path -LiteralPath $archiveParent -PathType Container)) {
         throw 'Engineering image archive output directory does not exist.'
     }
+    $archiveFileName = [System.IO.Path]::GetFileName($archivePath)
+    if ([string]::IsNullOrWhiteSpace($archiveFileName)) {
+        throw 'Engineering image archive output must name a file.'
+    }
+    $archiveTemporaryName = ".$archiveFileName.threadforge-$PID-$([Guid]::NewGuid().ToString('N')).tmp"
 }
-$buildSucceeded = $false
+$archiveTemporaryPath = Join-Path $archiveParent $archiveTemporaryName
+$archiveReservation = $null
+try {
+    $archiveReservation = [System.IO.File]::Open(
+        $archiveTemporaryPath,
+        [System.IO.FileMode]::CreateNew,
+        [System.IO.FileAccess]::Write,
+        [System.IO.FileShare]::None
+    )
+}
+catch {
+    throw 'Could not reserve a unique temporary Engineering image archive.'
+}
+finally {
+    if ($null -ne $archiveReservation) {
+        $archiveReservation.Dispose()
+    }
+}
+
 try {
     & docker --context default buildx build `
         --platform linux/amd64 `
@@ -74,11 +99,11 @@ try {
     if ($LASTEXITCODE -ne 0 -or $imageId -notmatch '^sha256:[0-9a-f]{64}$') {
         throw 'Docker did not return an immutable local image ID after the build.'
     }
-    & docker --context default save --output $archivePath $Tag
-    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $archivePath -PathType Leaf)) {
+    & docker --context default save --output $archiveTemporaryPath $Tag
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $archiveTemporaryPath -PathType Leaf)) {
         throw 'Docker could not save the Engineering image archive.'
     }
-    $imageConfigDigestOutput = & python $archiveInspector --archive $archivePath --tag $Tag
+    $imageConfigDigestOutput = & python $archiveInspector --archive $archiveTemporaryPath --tag $Tag
     if ($LASTEXITCODE -ne 0) {
         throw 'Could not derive the Engineering image config digest from the Docker archive.'
     }
@@ -98,11 +123,18 @@ try {
         benchmark_data_included = $false
         evaluator_included = $false
     } | ConvertTo-Json -Compress
-    $buildSucceeded = $true
+    if (-not $removeArchive) {
+        try {
+            [System.IO.File]::Move($archiveTemporaryPath, $archivePath)
+        }
+        catch [System.IO.IOException] {
+            throw 'Engineering image archive output appeared during the build; refusing to replace it.'
+        }
+    }
     $receipt
 }
 finally {
-    if (($removeArchive -or -not $buildSucceeded) -and (Test-Path -LiteralPath $archivePath -PathType Leaf)) {
-        Remove-Item -LiteralPath $archivePath -Force -ErrorAction SilentlyContinue
+    if (Test-Path -LiteralPath $archiveTemporaryPath -PathType Leaf) {
+        Remove-Item -LiteralPath $archiveTemporaryPath -Force -ErrorAction SilentlyContinue
     }
 }

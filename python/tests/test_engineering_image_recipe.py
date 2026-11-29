@@ -226,7 +226,7 @@ def test_engineering_build_uses_archive_digest_not_buildx_metadata():
     build_script = (IMAGE_ROOT / "build.ps1").read_text(encoding="utf-8")
 
     assert "--load" in build_script
-    assert "docker --context default save --output $archivePath $Tag" in build_script
+    assert "docker --context default save --output $archiveTemporaryPath $Tag" in build_script
     assert "engineering_docker_archive.py" in build_script
     assert "--metadata-file" not in build_script
     assert "--push" not in build_script
@@ -307,6 +307,9 @@ function docker {{
     if ($call[0] -eq '--context' -and $call[2] -eq 'save' -and $call[3] -eq '--output') {{
         $archivePath = [string]$call[4]
         Copy-Item -LiteralPath $archiveFixture -Destination $archivePath
+        if ($call[5] -eq 'threadforge-engineering:wrong') {{
+            [IO.File]::WriteAllText($failedArchive, 'concurrent-output-owner')
+        }}
         [IO.File]::WriteAllText($archiveCapture, $archivePath)
         $global:LASTEXITCODE = 0
         return
@@ -332,7 +335,8 @@ try {{
     $failureMessage = $_.Exception.Message
 }}
 if ($failureMessage -ne 'Could not derive the Engineering image config digest from the Docker archive.') {{ throw "Unexpected failure message: $failureMessage" }}
-if (Test-Path -LiteralPath $failedArchive) {{ throw 'Failed explicit archive output was not cleaned up.' }}
+if (-not (Test-Path -LiteralPath $failedArchive -PathType Leaf)) {{ throw 'Concurrent archive output was deleted after verification failed.' }}
+if ((Get-Content -LiteralPath $failedArchive -Raw) -ne 'concurrent-output-owner') {{ throw 'Concurrent archive output was overwritten.' }}
 $tempReceiptLines = & $buildScript -Tag {ps_literal(tag)}
 if ($LASTEXITCODE -ne 0) {{ throw 'Mocked temporary archive build returned a failure code.' }}
 $tempArchive = Get-Content -LiteralPath $archiveCapture -Raw

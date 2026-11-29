@@ -30,7 +30,10 @@ From the repository root, run:
 The script requires a local Docker default context, Buildx, and Python, and
 builds without publishing. It saves the Docker archive to a temporary file by
 default; pass `-ArchivePath <path>` to retain the archive for a downstream
-candidate pipeline. The script prints a metadata-only
+candidate pipeline. A requested archive is written to a unique temporary file
+in the same directory and atomically moved into place only after verification;
+an output created concurrently is never replaced, and failed temporary output
+is removed. The script prints a metadata-only
 `threadforge.engineering-image-build.v2` receipt. `image_id` is the immutable
 local `sha256:<image-id>` accepted by the runtime pin; `image_config_digest`
 is computed from the exact config JSON bytes referenced by the saved archive's

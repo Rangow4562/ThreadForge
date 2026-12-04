@@ -19,7 +19,9 @@ The image installs its runtime as root, sets `/opt/threadforge` to mode
 `0555`, and runs the final image as UID/GID `65532`. It avoids recursively
 rewriting permissions on every installed dependency. Engineering task
 containers additionally use a read-only root filesystem, with only their
-task-scoped output mount writable.
+task-scoped output mount writable. LiteLLM uses its bundled model-cost map via
+`LITELLM_LOCAL_MODEL_COST_MAP=True`, so importing the runtime does not attempt
+to fetch model metadata from the network.
 
 From the repository root, run:
 

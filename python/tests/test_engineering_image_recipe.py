@@ -129,6 +129,7 @@ def test_engineering_image_inputs_are_digest_pinned_and_hash_locked():
     assert "USER 65532:65532" in dockerfile
     assert "RUN chmod 0555 /opt/threadforge" in dockerfile
     assert "chmod -R" not in dockerfile
+    assert "LITELLM_LOCAL_MODEL_COST_MAP=True" in dockerfile
     assert "/opt/threadforge/archipelago/runner/agents/models.py" in dockerfile
     assert "/opt/threadforge/archipelago/harness_eng/main.py" in dockerfile
 

@@ -34,7 +34,8 @@ ENV VIRTUAL_ENV=/opt/threadforge/venv \
     PATH=/opt/threadforge/venv/bin:$PATH \
     PYTHONPATH=/opt/threadforge/archipelago \
     PYTHONUNBUFFERED=1 \
-    PYTHONDONTWRITEBYTECODE=1
+    PYTHONDONTWRITEBYTECODE=1 \
+    LITELLM_LOCAL_MODEL_COST_MAP=True
 WORKDIR /task
 RUN python -c "import platform,sys; assert sys.version_info[:2] == (3, 12); assert platform.machine() == 'x86_64'" && \
     python -m venv "$VIRTUAL_ENV" && \

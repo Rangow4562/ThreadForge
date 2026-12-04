@@ -290,6 +290,16 @@ jobs:
           if ($receipt.benchmark_data_included -ne $false -or $receipt.evaluator_included -ne $false) {
             throw 'Engineering image unexpectedly includes benchmark or evaluator data.'
           }
+          $smokeOutput = & docker --context default run --rm --network=none --read-only --user 65532:65532 `
+            --tmpfs '/tmp:rw,noexec,nosuid,size=16m' `
+            --entrypoint /opt/threadforge/venv/bin/python $env:ENGINEERING_IMAGE_TAG `
+            -c "import os; assert os.environ.get('LITELLM_LOCAL_MODEL_COST_MAP') == 'True'; import runner.agents.models" 2>&1
+          if ($LASTEXITCODE -ne 0) {
+            throw "Engineering image failed its offline, non-root import smoke: $($smokeOutput -join "`n")"
+          }
+          if (($smokeOutput -join "`n") -match 'Failed to fetch remote model cost map|Falling back to local backup') {
+            throw 'Engineering runtime attempted to fetch LiteLLM model metadata during offline startup.'
+          }
 
       - name: Run Python tests, compile check, and lint
         shell: bash

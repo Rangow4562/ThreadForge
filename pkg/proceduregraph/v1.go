@@ -853,7 +853,7 @@ func applicabilityWorkWithinLimit(g Graph) bool {
 }
 
 func validateRepositoryPath(value string) error {
-	if value == "" || strings.Contains(value, "\\") || strings.Contains(value, ":") || strings.HasPrefix(value, "/") {
+	if value == "" || len(value) > 1024 || strings.Contains(value, "\\") || strings.Contains(value, ":") || strings.HasPrefix(value, "/") {
 		return errors.New("must be a repository-relative path")
 	}
 	for _, part := range strings.Split(value, "/") {

@@ -293,7 +293,7 @@ func Applicable(record Record, paths, modules []string) bool {
 		}
 	}
 	for _, current := range paths {
-		if len(current) > 1024 || proceduregraph.ValidateRepositoryPath(current) != nil {
+		if proceduregraph.ValidateRepositoryPath(current) != nil {
 			return false
 		}
 	}

@@ -407,6 +407,15 @@ func TestApplicableToPathRejectsUnsafeChangedPaths(t *testing.T) {
 	}
 }
 
+func TestValidateRepositoryPathLengthLimit(t *testing.T) {
+	if err := ValidateRepositoryPath(strings.Repeat("a", 1024)); err != nil {
+		t.Fatalf("rejected a repository path at the schema limit: %v", err)
+	}
+	if err := ValidateRepositoryPath(strings.Repeat("a", 1025)); err == nil {
+		t.Fatal("accepted a repository path longer than the schema limit")
+	}
+}
+
 func TestApplicableToPathMatchesWildcardPrefixBeforeRecursiveSuffix(t *testing.T) {
 	g := passingGraph()
 	g.Applicability.Paths = []string{"src/*/docs/**"}

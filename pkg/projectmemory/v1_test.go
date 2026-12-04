@@ -50,3 +50,18 @@ func TestApplicableMatchesSafeRecursivePath(t *testing.T) {
 		t.Fatal("expected a safe repository-relative path to match src/**")
 	}
 }
+
+func TestApplicableRejectsOversizedModuleScopes(t *testing.T) {
+	record := Record{Applicability: Applicability{Modules: []string{"api"}}}
+	modules := make([]string, 65)
+	modules[0] = "api"
+	for i := 1; i < len(modules); i++ {
+		modules[i] = "module"
+	}
+	if Applicable(record, nil, modules) {
+		t.Fatal("accepted a module scope larger than the schema limit")
+	}
+	if Applicable(record, nil, []string{"api", strings.Repeat("x", 129)}) {
+		t.Fatal("accepted a module identifier longer than the schema limit")
+	}
+}

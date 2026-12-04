@@ -253,8 +253,18 @@ func contentDigest(value []byte) string {
 
 func Applicable(record Record, paths, modules []string) bool {
 	if len(record.Applicability.Modules) > 0 {
-		if len(modules) == 0 {
+		if len(record.Applicability.Modules) > 64 || len(modules) == 0 || len(modules) > 64 {
 			return false
+		}
+		for _, required := range record.Applicability.Modules {
+			if strings.TrimSpace(required) == "" || len(required) > 128 {
+				return false
+			}
+		}
+		for _, current := range modules {
+			if strings.TrimSpace(current) == "" || len(current) > 128 {
+				return false
+			}
 		}
 		moduleMatches := false
 		for _, required := range record.Applicability.Modules {

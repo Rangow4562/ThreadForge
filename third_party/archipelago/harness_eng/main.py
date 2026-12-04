@@ -23,11 +23,12 @@ from typing import Any
 from fastmcp import Client as FastMCPClient
 from litellm import Choices
 from litellm.exceptions import ContextWindowExceededError, Timeout
-from litellm.experimental_mcp_client import call_openai_tool, load_mcp_tools
+from litellm.experimental_mcp_client import call_openai_tool
 from litellm.files.main import ModelResponse
 from loguru import logger
 from openai.types.chat.chat_completion_tool_param import ChatCompletionToolParam
 
+from threadforge_domains.engineering.mcp_compat import load_openai_mcp_tools
 from runner.agents.models import (
     AgentRunInput,
     AgentStatus,
@@ -108,8 +109,8 @@ class ReActAgent:
 
     async def _initialize_tools(self, client: Any) -> None:
         """Load tools from MCP gateway."""
-        tools: list[ChatCompletionToolParam] = await load_mcp_tools(
-            client.session, format="openai"
+        tools: list[ChatCompletionToolParam] = await load_openai_mcp_tools(
+            client.session
         )  # pyright: ignore[reportAssignmentType]
 
         for tool in tools:

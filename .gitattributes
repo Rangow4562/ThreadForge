@@ -1,1 +1,4 @@
+# Shell sources must remain Unix-formatted for Bash on Windows and Unix hosts.
+*.sh text eol=lf
+*.bash text eol=lf
 schema/third_party/spdx-2.3.schema.json text eol=lf

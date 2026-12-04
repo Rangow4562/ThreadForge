@@ -2602,3 +2602,14 @@ func TestSnapshotReaderRejectsSymlinkedRecordFile(t *testing.T) {
 		t.Fatal("snapshot reader accepted a symlinked record file")
 	}
 }
+
+func TestSafeRelativeRejectsWindowsDriveAndAlternateStreamPaths(t *testing.T) {
+	for _, value := range []string{"file.txt:stream", "C:relative.txt", "C:/absolute.txt"} {
+		if safeRelative(value) {
+			t.Errorf("accepted non-portable or alternate-stream snapshot path %q", value)
+		}
+	}
+	if !safeRelative("src/file.go") {
+		t.Fatal("rejected an ordinary repository-relative snapshot path")
+	}
+}

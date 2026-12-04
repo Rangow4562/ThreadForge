@@ -33,6 +33,26 @@ func TestDecodeRejectsUnknownAndTrailingValues(t *testing.T) {
 	}
 }
 
+func TestDecodeRejectsInvalidUTF8InStringsAndKeys(t *testing.T) {
+	inputs := make([][]byte, 0, 2)
+	value := []byte(`{"value":"`)
+	value = append(value, 0xff)
+	value = append(value, []byte(`"}`)...)
+	inputs = append(inputs, value)
+
+	key := []byte(`{"`)
+	key = append(key, 0xff)
+	key = append(key, []byte(`":1}`)...)
+	inputs = append(inputs, key)
+
+	for _, input := range inputs {
+		var target any
+		if err := Decode(input, &target); err == nil || !strings.Contains(err.Error(), "valid UTF-8") {
+			t.Fatalf("invalid UTF-8 was not rejected for %q: %v", input, err)
+		}
+	}
+}
+
 func TestDecodeEnforcesNestingLimitAndAllowsSiblingKeyReuse(t *testing.T) {
 	tooDeep := "0"
 	for range MaxDepth + 2 {

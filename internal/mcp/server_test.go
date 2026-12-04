@@ -2136,7 +2136,7 @@ func TestRequestsRequireInitializationAndValidJSONRPCIDs(t *testing.T) {
 	}
 }
 
-func TestStdioRejectsDuplicateAndUnknownEnvelopeKeysButAllowsMeta(t *testing.T) {
+func TestStdioRejectsDuplicateAndUnknownEnvelopeKeysButAllowsParamsMeta(t *testing.T) {
 	procedures, err := store.Open(":memory:")
 	if err != nil {
 		t.Fatal(err)
@@ -2144,14 +2144,15 @@ func TestStdioRejectsDuplicateAndUnknownEnvelopeKeysButAllowsMeta(t *testing.T) 
 	defer procedures.Close()
 	session := &stdioSession{server: New(procedures), initialized: true}
 
-	valid, respond := session.handle(context.Background(), []byte(`{"jsonrpc":"2.0","id":1,"method":"ping","_meta":{"progressToken":7}}`))
+	valid, respond := session.handle(context.Background(), []byte(`{"jsonrpc":"2.0","id":1,"method":"ping","params":{"_meta":{"progressToken":7}}}`))
 	if !respond || valid.Error != nil {
 		t.Fatalf("standard MCP _meta was rejected: respond=%t response=%#v", respond, valid)
 	}
 
 	for _, input := range []string{
 		`{"jsonrpc":"2.0","id":1,"method":"ping","method":"tools/list"}`,
-		`{"jsonrpc":"2.0","id":1,"method":"ping","_meta":{"progressToken":1,"progressToken":2}}`,
+		`{"jsonrpc":"2.0","id":1,"method":"ping","params":{"_meta":{"progressToken":1,"progressToken":2}}}`,
+		`{"jsonrpc":"2.0","id":1,"method":"ping","_meta":{"progressToken":7}}`,
 		`{"jsonrpc":"2.0","id":1,"method":"ping","unexpected":true}`,
 	} {
 		response, respond := session.handle(context.Background(), []byte(input))
@@ -2163,6 +2164,12 @@ func TestStdioRejectsDuplicateAndUnknownEnvelopeKeysButAllowsMeta(t *testing.T) 
 	response, respond := session.handle(context.Background(), []byte(`{"jsonrpc":`))
 	if !respond || response.Error == nil || response.Error.Code != -32700 || response.Error.Message != "parse error" {
 		t.Fatalf("malformed JSON did not retain the parse-error response: respond=%t response=%#v", respond, response)
+	}
+	invalidUTF8 := append([]byte(`{"jsonrpc":"2.0","id":1,"method":"ping","params":{"x":"`), 0xff)
+	invalidUTF8 = append(invalidUTF8, []byte(`"}}`)...)
+	response, respond = session.handle(context.Background(), invalidUTF8)
+	if !respond || response.Error == nil || response.Error.Code != -32700 || response.Error.Message != "parse error" {
+		t.Fatalf("invalid UTF-8 did not retain the parse-error response: respond=%t response=%#v", respond, response)
 	}
 }
 

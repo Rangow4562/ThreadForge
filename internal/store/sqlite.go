@@ -729,18 +729,22 @@ func (s *Store) Get(ctx context.Context, id string) (proceduregraph.Graph, error
 
 func (s *Store) ListProject(ctx context.Context, projectID string) ([]proceduregraph.Graph, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT graph_json FROM procedure_graphs WHERE project_id = ? ORDER BY id`, projectID)
+		`SELECT length(CAST(graph_json AS BLOB)),
+		 CASE WHEN length(CAST(graph_json AS BLOB)) > ? THEN '' ELSE graph_json END
+		 FROM procedure_graphs WHERE project_id = ? ORDER BY id`,
+		proceduregraph.MaxGraphBytes, projectID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var graphs []proceduregraph.Graph
 	for rows.Next() {
+		var graphBytes int64
 		var payload string
-		if err := rows.Scan(&payload); err != nil {
+		if err := rows.Scan(&graphBytes, &payload); err != nil {
 			return nil, err
 		}
-		if len(payload) > proceduregraph.MaxGraphBytes {
+		if graphBytes > proceduregraph.MaxGraphBytes {
 			return nil, errors.New("stored procedure graph exceeds the maximum size")
 		}
 		var graph proceduregraph.Graph
@@ -1099,15 +1103,20 @@ type queryer interface {
 }
 
 func readGraphDB(ctx context.Context, q queryer, id string) (proceduregraph.Graph, error) {
+	var graphBytes int64
 	var payload string
-	err := q.QueryRowContext(ctx, `SELECT graph_json FROM procedure_graphs WHERE id = ?`, id).Scan(&payload)
+	err := q.QueryRowContext(ctx,
+		`SELECT length(CAST(graph_json AS BLOB)),
+		 CASE WHEN length(CAST(graph_json AS BLOB)) > ? THEN '' ELSE graph_json END
+		 FROM procedure_graphs WHERE id = ?`,
+		proceduregraph.MaxGraphBytes, id).Scan(&graphBytes, &payload)
 	if errors.Is(err, sql.ErrNoRows) {
 		return proceduregraph.Graph{}, ErrNotFound
 	}
 	if err != nil {
 		return proceduregraph.Graph{}, err
 	}
-	if len(payload) > proceduregraph.MaxGraphBytes {
+	if graphBytes > proceduregraph.MaxGraphBytes {
 		return proceduregraph.Graph{}, errors.New("stored procedure graph exceeds the maximum size")
 	}
 	var graph proceduregraph.Graph

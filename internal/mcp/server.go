@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/threadforge-ai/threadforge/internal/procedurefiles"
 	"github.com/threadforge-ai/threadforge/internal/projectfiles"
@@ -57,7 +58,6 @@ type rpcRequest struct {
 	ID      json.RawMessage `json:"id"`
 	Method  string          `json:"method"`
 	Params  json.RawMessage `json:"params,omitempty"`
-	Meta    json.RawMessage `json:"_meta,omitempty"`
 }
 
 type rpcResponse struct {
@@ -137,7 +137,7 @@ func (s *Server) ServeStdio(ctx context.Context, in io.Reader, out io.Writer) er
 
 func (session *stdioSession) handle(ctx context.Context, data []byte) (rpcResponse, bool) {
 	var request rpcRequest
-	if !json.Valid(data) {
+	if !utf8.Valid(data) || !json.Valid(data) {
 		return responseError(nil, -32700, "parse error"), true
 	}
 	if err := strictjson.Decode(data, &request); err != nil {

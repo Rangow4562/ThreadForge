@@ -1,6 +1,20 @@
 # Public release status
 
-## Current main and cutover state — November 29, 2026
+## Release and cutover snapshot — December 4, 2026
+
+`main` is at `7e421c70fc7676d31def7fd9404d56202140c484` after PR #30 updated the browser-extension dependency lock. PR #30's exact-head run `47274148751` and post-merge main run `47276102037` both completed with 31 successful jobs, six release/evidence jobs skipped under workflow policy, and no failures. This validates CI; it did not build or publish a release candidate.
+
+PR #21 is updated onto this main at `002c23acba4d644ce5ffaa095c0ce77cbb3ef798`. Exact-head run `47276533652` passed with 31 successful jobs and six release/evidence jobs skipped. The PR remains open and requires an approving review; its release-only image job is skipped on pull requests. A main-based, non-publishing release rehearsal is still required after the fix is reviewed and merged.
+
+The live `v0.5.0` release was rechecked on December 4 and still has five assets: `checksums.txt` and four platform archives, rather than the current 27-payload-plus-checksum contract. No corrective release has been published.
+
+Read-only `migrate inspect` was rerun on December 4 against the supplied `D:\Personal\Memory\mancode` and `D:\Personal\Memory\rrsi` checkout roots. Both returned zero files, records, and source bytes with the empty-set SHA-256 `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`; no snapshot or apply was run. These are code checkouts, not the authoritative populated Mancode workspaces/team roots or RRSI run-history root required for cutover.
+
+The installed-host smoke v49 reran on December 4 with zero real-model invocations and two sanitized OpenCode lifecycle events. Its Copilot CLI plan-gate result remains `partial` because `apply_patch` and `str_replace_editor` were not exposed. This is selected-version integration evidence, not full host parity or efficacy evidence.
+
+The live GitHub rules still require pull requests, one approving review, and the strict `Required CI gate`. Dependabot, secret scanning, and push protection are enabled; non-provider secret-pattern detection and secret validity checks are disabled and still need repository-owner review. Threadforge remains **not production/cutover ready**: authoritative populated-source migration, independent held-out efficacy/cost/no-regression evidence, legal/name/license/privacy/security approvals, a corrected release, rollback rehearsal, and signed cutover approvals remain open.
+
+## Historical main and cutover snapshot — November 29, 2026 (superseded by the December 4 snapshot above)
 
 `main` is at `36743c8e46c42c3aca57a7f2c2057c08dc39f7c2`. The latest `Threadforge test gates` push run for that exact commit is `45794067847` and completed successfully on November 26. On November 29, `pwsh -NoProfile -File .\test.ps1` passed all 33 configured checks (zero failures, blocked checks, or script-level skips) from a fresh worktree based on that `main` commit with the candidate `.gitattributes` LF checkout rule applied. This PR changes checkout configuration and readiness documentation only; no application source behavior was changed.
 

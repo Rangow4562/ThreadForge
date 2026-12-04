@@ -390,6 +390,29 @@ func TestApplicableToPath(t *testing.T) {
 	}
 }
 
+func TestApplicableToPathRejectsUnsafeChangedPaths(t *testing.T) {
+	g := passingGraph()
+	for _, changedPath := range []string{
+		"other/../src/pkg/main.go",
+		"../src/pkg/main.go",
+		"src/pkg/../../src/pkg/main.go",
+		"/src/pkg/main.go",
+		`C:\repo\src\pkg\main.go`,
+		`C:src\pkg\main.go`,
+		`\\server\share\src\pkg\main.go`,
+	} {
+		if ApplicableToPath(g, changedPath) {
+			t.Errorf("unsafe changed path %q matched src/**", changedPath)
+		}
+	}
+}
+
+func TestApplicableToPathAllowsCurrentDirectoryPrefix(t *testing.T) {
+	if !ApplicableToPath(passingGraph(), "./src/pkg/main.go") {
+		t.Fatal("expected a harmless current-directory prefix to normalize and match src/**")
+	}
+}
+
 func FuzzProcedureGraphValidationAndProjection(f *testing.F) {
 	valid, err := json.Marshal(passingGraph())
 	if err != nil {

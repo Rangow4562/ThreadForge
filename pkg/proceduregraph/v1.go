@@ -618,7 +618,19 @@ func ApplicableToPath(g Graph, changedPath string) bool {
 	if len(g.Applicability.Paths) > maxApplicabilityEntries || len(changedPath) > 1024 {
 		return false
 	}
-	changedPath = strings.TrimPrefix(path.Clean(strings.ReplaceAll(changedPath, "\\", "/")), "./")
+	changedPath = strings.ReplaceAll(changedPath, "\\", "/")
+	if changedPath == "" || strings.HasPrefix(changedPath, "/") || strings.Contains(changedPath, ":") {
+		return false
+	}
+	for _, segment := range strings.Split(changedPath, "/") {
+		if segment == ".." {
+			return false
+		}
+	}
+	changedPath = strings.TrimPrefix(path.Clean(changedPath), "./")
+	if changedPath == "" || changedPath == "." {
+		return false
+	}
 	for _, pattern := range g.Applicability.Paths {
 		if len(pattern) > 256 || !boundedWildcardPattern(pattern) {
 			continue

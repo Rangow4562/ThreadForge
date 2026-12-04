@@ -41,6 +41,7 @@ def _minimal_environment(*, include_task_scope: bool) -> dict[str, str]:
         "TMPDIR": "/tmp",
         "PYTHONDONTWRITEBYTECODE": "1",
         "PYTHONUNBUFFERED": "1",
+        "LITELLM_LOCAL_MODEL_COST_MAP": "True",
         "PYTHONPATH": os.pathsep.join((
             "/task/.threadforge-agent",
             str(ARCHIPELAGO_ROOT),

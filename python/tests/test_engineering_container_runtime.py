@@ -135,10 +135,12 @@ def test_container_runtime_refuses_host_execution_and_filters_image_environment(
     monkeypatch.setenv("OPENAI_API_KEY", "image-baked-secret")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "image-baked-secret")
     monkeypatch.setenv("DOCKER_HOST", "tcp://remote.invalid")
+    monkeypatch.setenv("LITELLM_LOCAL_MODEL_COST_MAP", "False")
     monkeypatch.setenv("PATH", "/trusted/bin")
     env = container_runtime._minimal_environment(include_task_scope=True)
     assert env["PATH"] == "/trusted/bin"
     assert env["THREADFORGE_ACTIVE_WORKSPACE"] == "/task"
+    assert env["LITELLM_LOCAL_MODEL_COST_MAP"] == "True"
     assert "OPENAI_API_KEY" not in env
     assert "ANTHROPIC_API_KEY" not in env
     assert "DOCKER_HOST" not in env

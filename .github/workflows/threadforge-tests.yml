@@ -300,6 +300,10 @@ jobs:
           if (($smokeOutput -join "`n") -match 'Failed to fetch remote model cost map|Falling back to local backup') {
             throw 'Engineering runtime attempted to fetch LiteLLM model metadata during offline startup.'
           }
+          $runtimeSmoke = & python ./containers/engineering/runtime-smoke.py --image $env:ENGINEERING_IMAGE_TAG 2>&1
+          if ($LASTEXITCODE -ne 0) {
+            throw "Engineering container did not complete its offline MCP-to-broker startup smoke: $($runtimeSmoke -join "`n")"
+          }
 
       - name: Run Python tests, compile check, and lint
         shell: bash

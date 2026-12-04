@@ -2,6 +2,10 @@
 
 ## Release and cutover snapshot — December 4, 2026
 
+### Engineering runtime follow-up
+
+PR #21 follow-up commit `a91aa1255e34dbc1d139c5ea5df40945b87e8c65` passed exact-head run `47320430016`: 31 successful jobs, six release/evidence jobs skipped by pull-request policy, and no failures. Its Engineering image step built the digest-verified image and ran `containers/engineering/runtime-smoke.py` with networking disabled, a read-only root, and a non-root UID. The smoke loaded all seven task-local MCP tools and completed a synthetic task through a fixture response on the local stdio broker; it made no real-model call and is not benchmark, evaluator, efficacy, or cutover evidence. PR #21 remains open and requires a qualifying write-access approval.
+
 `main` is at `7e421c70fc7676d31def7fd9404d56202140c484` after PR #30 updated the browser-extension dependency lock. PR #30's exact-head run `47274148751` and post-merge main run `47276102037` both completed with 31 successful jobs, six release/evidence jobs skipped under workflow policy, and no failures. This validates CI; it did not build or publish a release candidate.
 
 PR #21 includes the Engineering offline-startup fix from `3262b0b77a755d0e74f7a62c2eb06ce57605c16b`; exact-head run `47305766337` completed with 31 successful jobs, six release/evidence jobs skipped under pull-request policy, zero failures, and a passing `Required CI gate`. The follow-up readiness-documentation commit `987c0a7a9f53014bae12317c9ec3caa4ab0dac09` also passed exact-head run `47309353769` with the same result. The PR remains open with `REVIEW_REQUIRED` and no submitted review. Its release-only image/SBOM job is skipped on pull requests; a main-based, non-publishing release rehearsal is still required after review and merge.

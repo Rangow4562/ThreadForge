@@ -2806,6 +2806,9 @@ func learningSourceFingerprints(projectRoot string, graph proceduregraph.Graph, 
 			continue
 		}
 		path := event.File.Path
+		if hasParentPathSegment(path) {
+			continue
+		}
 		if filepath.IsAbs(path) {
 			absolute, err := filepath.Abs(path)
 			if err != nil {
@@ -2817,7 +2820,11 @@ func learningSourceFingerprints(projectRoot string, graph proceduregraph.Graph, 
 			}
 			path = relative
 		}
-		path = filepath.ToSlash(filepath.Clean(path))
+		if hasParentPathSegment(path) {
+			continue
+		}
+		normalizedPath := strings.ReplaceAll(path, `\`, "/")
+		path = filepath.ToSlash(filepath.Clean(filepath.FromSlash(normalizedPath)))
 		if err := proceduregraph.ValidateRepositoryPath(path); err != nil || !proceduregraph.ApplicableToPath(graph, path) {
 			continue
 		}
@@ -2835,6 +2842,15 @@ func learningSourceFingerprints(projectRoot string, graph proceduregraph.Graph, 
 	}
 	sort.Strings(ordered)
 	return procedurefiles.FingerprintSources(projectRoot, ordered)
+}
+
+func hasParentPathSegment(value string) bool {
+	for _, segment := range strings.Split(strings.ReplaceAll(value, `\`, "/"), "/") {
+		if segment == ".." {
+			return true
+		}
+	}
+	return false
 }
 
 func decodeJSONBytes(data []byte, target any) error {

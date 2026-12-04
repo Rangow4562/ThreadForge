@@ -407,6 +407,22 @@ func TestApplicableToPathRejectsUnsafeChangedPaths(t *testing.T) {
 	}
 }
 
+func TestApplicableToPathMatchesWildcardPrefixBeforeRecursiveSuffix(t *testing.T) {
+	g := passingGraph()
+	g.Applicability.Paths = []string{"src/*/docs/**"}
+	for _, changedPath := range []string{
+		"src/core/docs/readme.md",
+		"src/core/docs/guides/setup.md",
+	} {
+		if !ApplicableToPath(g, changedPath) {
+			t.Errorf("recursive applicability pattern did not match %q", changedPath)
+		}
+	}
+	if ApplicableToPath(g, "src/core/tests/readme.md") {
+		t.Fatal("recursive applicability pattern matched an unrelated directory")
+	}
+}
+
 func TestApplicableToPathAllowsCurrentDirectoryPrefix(t *testing.T) {
 	if !ApplicableToPath(passingGraph(), "./src/pkg/main.go") {
 		t.Fatal("expected a harmless current-directory prefix to normalize and match src/**")

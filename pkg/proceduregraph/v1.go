@@ -640,7 +640,7 @@ func ApplicableToPath(g Graph, changedPath string) bool {
 		}
 		if strings.HasSuffix(pattern, "/**") {
 			prefix := strings.TrimSuffix(pattern, "/**")
-			if changedPath == prefix || strings.HasPrefix(changedPath, prefix+"/") {
+			if recursiveDirectoryPatternMatches(prefix, changedPath) {
 				return true
 			}
 			continue
@@ -653,6 +653,20 @@ func ApplicableToPath(g Graph, changedPath string) bool {
 		}
 	}
 	return false
+}
+
+func recursiveDirectoryPatternMatches(prefix, changedPath string) bool {
+	if !strings.ContainsAny(prefix, "*?[") {
+		return changedPath == prefix || strings.HasPrefix(changedPath, prefix+"/")
+	}
+	segments := strings.Split(changedPath, "/")
+	prefixDepth := strings.Count(prefix, "/") + 1
+	if len(segments) < prefixDepth {
+		return false
+	}
+	matchedDirectory := strings.Join(segments[:prefixDepth], "/")
+	matched, err := path.Match(prefix, matchedDirectory)
+	return err == nil && matched
 }
 
 type Neighborhood struct {
@@ -851,6 +865,10 @@ func validateRepositoryPath(value string) error {
 }
 
 func ValidateRepositoryPath(value string) error { return validateRepositoryPath(value) }
+
+// ValidateApplicabilityPathPattern applies the canonical path-glob rules used
+// by procedure retrieval so other scoped-memory records can share them.
+func ValidateApplicabilityPathPattern(value string) error { return validatePathPattern(value) }
 
 func isCredentialPath(value string) bool {
 	for _, segment := range strings.Split(strings.ToLower(value), "/") {

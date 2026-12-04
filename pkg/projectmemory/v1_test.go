@@ -1,6 +1,9 @@
 package projectmemory
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestApplicableRejectsUnsafePaths(t *testing.T) {
 	record := Record{Applicability: Applicability{Paths: []string{"src/**"}}}
@@ -9,10 +12,35 @@ func TestApplicableRejectsUnsafePaths(t *testing.T) {
 		"../src/main.go",
 		"/src/main.go",
 		`C:\repo\src\main.go`,
+		"src/" + strings.Repeat("a", 1021),
 	} {
 		if Applicable(record, []string{current}, nil) {
 			t.Errorf("unsafe path %q matched src/**", current)
 		}
+	}
+}
+
+func TestApplicableMatchesWildcardPrefixBeforeRecursiveSuffix(t *testing.T) {
+	record := Record{Applicability: Applicability{Paths: []string{"src/*/docs/**"}}}
+	for _, current := range []string{"src/core/docs/readme.md", "src/core/docs/guides/setup.md"} {
+		if !Applicable(record, []string{current}, nil) {
+			t.Errorf("expected wildcard prefix before /** to match %q", current)
+		}
+	}
+	if Applicable(record, []string{"src/core/tests/readme.md"}, nil) {
+		t.Fatal("recursive wildcard pattern matched an unrelated directory")
+	}
+}
+
+func TestValidPathPatternUsesSharedBounds(t *testing.T) {
+	if !validPathPattern(strings.Repeat("a", 256)) {
+		t.Fatal("expected the maximum-length applicability pattern to be valid")
+	}
+	if validPathPattern(strings.Repeat("a", 257)) {
+		t.Fatal("accepted applicability pattern longer than the schema limit")
+	}
+	if validPathPattern("src/*a*a.go") {
+		t.Fatal("accepted a path segment with multiple wildcard groups")
 	}
 }
 

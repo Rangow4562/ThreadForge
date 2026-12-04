@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"path"
 	"regexp"
 	"strings"
 	"time"
@@ -254,8 +253,18 @@ func contentDigest(value []byte) string {
 
 func Applicable(record Record, paths, modules []string) bool {
 	if len(record.Applicability.Modules) > 0 {
-		if len(modules) == 0 {
+		if len(record.Applicability.Modules) > 64 || len(modules) == 0 || len(modules) > 64 {
 			return false
+		}
+		for _, required := range record.Applicability.Modules {
+			if strings.TrimSpace(required) == "" || len(required) > 128 {
+				return false
+			}
+		}
+		for _, current := range modules {
+			if strings.TrimSpace(current) == "" || len(current) > 128 {
+				return false
+			}
 		}
 		moduleMatches := false
 		for _, required := range record.Applicability.Modules {
@@ -275,36 +284,30 @@ func Applicable(record Record, paths, modules []string) bool {
 	if len(record.Applicability.Paths) == 0 {
 		return true
 	}
+	if len(record.Applicability.Paths) > 64 || len(paths) > 64 {
+		return false
+	}
+	for _, pattern := range record.Applicability.Paths {
+		if proceduregraph.ValidateApplicabilityPathPattern(pattern) != nil {
+			return false
+		}
+	}
 	for _, current := range paths {
-		for _, pattern := range record.Applicability.Paths {
-			if matchPath(pattern, current) {
-				return true
-			}
+		if proceduregraph.ValidateRepositoryPath(current) != nil {
+			return false
+		}
+	}
+	pathScope := proceduregraph.Graph{
+		Applicability: proceduregraph.Applicability{Paths: record.Applicability.Paths},
+	}
+	for _, current := range paths {
+		if proceduregraph.ApplicableToPath(pathScope, current) {
+			return true
 		}
 	}
 	return false
 }
 
 func validPathPattern(value string) bool {
-	if value == "" || strings.Contains(value, "\\") || strings.Contains(value, ":") || strings.HasPrefix(value, "/") {
-		return false
-	}
-	for _, part := range strings.Split(value, "/") {
-		if part == "" || part == "." || part == ".." {
-			return false
-		}
-	}
-	_, err := path.Match(value, "probe")
-	return err == nil
-}
-
-func matchPath(pattern, value string) bool {
-	if ok, _ := path.Match(pattern, value); ok {
-		return true
-	}
-	if strings.HasSuffix(pattern, "/**") {
-		prefix := strings.TrimSuffix(pattern, "/**")
-		return value == prefix || strings.HasPrefix(value, prefix+"/")
-	}
-	return false
+	return proceduregraph.ValidateApplicabilityPathPattern(value) == nil
 }

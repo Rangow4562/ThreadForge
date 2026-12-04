@@ -1956,7 +1956,7 @@ func hashFile(name string) (string, error) {
 }
 
 func safeRelative(value string) bool {
-	if value == "" || filepath.IsAbs(value) || strings.Contains(value, "\\") {
+	if value == "" || filepath.IsAbs(value) || strings.ContainsAny(value, "\\:") {
 		return false
 	}
 	clean := filepath.ToSlash(filepath.Clean(filepath.FromSlash(value)))

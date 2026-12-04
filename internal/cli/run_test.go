@@ -6962,6 +6962,16 @@ func TestMemoryLearnCanBindEvidenceToApplicableProjectFiles(t *testing.T) {
 	ignored := beacon.NewEvent(beacon.NewEventOptions{Action: "file.edited", Harness: beacon.HarnessInfo{Name: "codex"}})
 	ignored.File = &beacon.FileInfo{Path: filepath.Join(root, "docs", "unrelated.md")}
 	graph := proceduregraph.Graph{Applicability: proceduregraph.Applicability{Paths: []string{"src/**"}}}
+	for _, unsafePath := range []string{
+		filepath.FromSlash("other/../src/agent.go"),
+		filepath.Clean(root) + string(os.PathSeparator) + "other" + string(os.PathSeparator) + ".." + string(os.PathSeparator) + "src" + string(os.PathSeparator) + "agent.go",
+	} {
+		unsafeEvent := beacon.NewEvent(beacon.NewEventOptions{Action: "file.edited", Harness: beacon.HarnessInfo{Name: "codex"}})
+		unsafeEvent.File = &beacon.FileInfo{Path: unsafePath}
+		if _, err := learningSourceFingerprints(root, graph, []beacon.Event{unsafeEvent}); err == nil {
+			t.Errorf("source binding accepted parent traversal path %q", unsafePath)
+		}
+	}
 	fingerprints, err := learningSourceFingerprints(root, graph, []beacon.Event{event, ignored})
 	if err != nil || len(fingerprints) != 1 || fingerprints[0].Path != "src/agent.go" || !validLowerSHA256(fingerprints[0].SHA256) {
 		t.Fatalf("source fingerprints=%#v err=%v", fingerprints, err)

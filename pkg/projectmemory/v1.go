@@ -276,6 +276,11 @@ func Applicable(record Record, paths, modules []string) bool {
 		return true
 	}
 	for _, current := range paths {
+		if proceduregraph.ValidateRepositoryPath(current) != nil {
+			return false
+		}
+	}
+	for _, current := range paths {
 		for _, pattern := range record.Applicability.Paths {
 			if matchPath(pattern, current) {
 				return true

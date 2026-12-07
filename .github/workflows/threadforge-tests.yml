@@ -251,6 +251,11 @@ jobs:
         shell: bash
         run: uv run --project python --locked --extra test --extra decisions --extra workspace go test -race ./...
 
+      - name: Fuzz procedure graph validation and projection
+        if: runner.os == 'Linux' && matrix.python == '3.11'
+        shell: bash
+        run: go test ./pkg/proceduregraph -run '^$' -fuzz=FuzzProcedureGraphValidationAndProjection -fuzztime=15s -parallel=2
+
       - name: Run vendored Beacon contract tests
         shell: bash
         working-directory: third_party/agent-beacon/pkg/asymptoteobserve

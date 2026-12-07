@@ -107,6 +107,9 @@ function Invoke-ShellSyntaxCheck {
 
 Invoke-Check -Label 'Go module integrity' -Executable 'go' -Arguments @('mod', 'verify') -WorkingDirectory $RepositoryRoot
 Invoke-Check -Label 'Go tests' -Executable 'go' -Arguments @('test', './...') -WorkingDirectory $RepositoryRoot
+Invoke-Check -Label 'Procedure graph validation and projection fuzz (15 seconds)' -Executable 'go' `
+    -Arguments @('test', './pkg/proceduregraph', '-run', '^$', '-fuzz=FuzzProcedureGraphValidationAndProjection', '-fuzztime=15s', '-parallel=2') `
+    -WorkingDirectory $RepositoryRoot
 Invoke-Check -Label 'Go vet' -Executable 'go' -Arguments @('vet', './...') -WorkingDirectory $RepositoryRoot
 Invoke-Check -Label 'Go vulnerability scan (govulncheck v1.9.0)' -Executable 'python' `
     -Arguments @('scripts/run_govulncheck.py') -WorkingDirectory $RepositoryRoot

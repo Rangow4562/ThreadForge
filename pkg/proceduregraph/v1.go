@@ -612,10 +612,7 @@ func withoutLocalTraceReferences(g Graph) Graph {
 }
 
 func ApplicableToPath(g Graph, changedPath string) bool {
-	if len(g.Applicability.Paths) == 0 {
-		return true
-	}
-	if len(g.Applicability.Paths) > maxApplicabilityEntries || len(changedPath) > 1024 {
+	if len(changedPath) > 1024 {
 		return false
 	}
 	changedPath = strings.ReplaceAll(changedPath, "\\", "/")
@@ -629,6 +626,12 @@ func ApplicableToPath(g Graph, changedPath string) bool {
 	}
 	changedPath = strings.TrimPrefix(path.Clean(changedPath), "./")
 	if changedPath == "" || changedPath == "." {
+		return false
+	}
+	if len(g.Applicability.Paths) == 0 {
+		return true
+	}
+	if len(g.Applicability.Paths) > maxApplicabilityEntries {
 		return false
 	}
 	for _, pattern := range g.Applicability.Paths {

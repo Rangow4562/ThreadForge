@@ -407,6 +407,29 @@ func TestApplicableToPathRejectsUnsafeChangedPaths(t *testing.T) {
 	}
 }
 
+func TestApplicableToPathValidatesUnscopedChangedPaths(t *testing.T) {
+	invalidPaths := []string{
+		"",
+		".",
+		"./",
+		"../outside.go",
+		"src/../outside.go",
+		"/etc/passwd",
+		"C:\\repo\\src\\main.go",
+	}
+	invalidPaths = append(invalidPaths, strings.Repeat("a", 1025))
+	for _, changedPath := range invalidPaths {
+		if ApplicableToPath(Graph{}, changedPath) {
+			t.Errorf("unscoped graph accepted invalid changed path %q", changedPath)
+		}
+	}
+	for _, changedPath := range []string{"src/main.go", "./src/main.go", "src\\main.go"} {
+		if !ApplicableToPath(Graph{}, changedPath) {
+			t.Errorf("unscoped graph rejected valid repository-relative path %q", changedPath)
+		}
+	}
+}
+
 func TestValidateRepositoryPathLengthLimit(t *testing.T) {
 	if err := ValidateRepositoryPath(strings.Repeat("a", 1024)); err != nil {
 		t.Fatalf("rejected a repository path at the schema limit: %v", err)

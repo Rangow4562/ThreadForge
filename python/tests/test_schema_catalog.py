@@ -1665,6 +1665,51 @@ def test_procedure_list_schema_is_versioned_metadata_only():
         validator.validate({**response, "procedures": [{**response["procedures"][0], "evidence": []}]})
 
 
+def test_procedure_read_schema_withholds_stale_and_scope_blocked_guidance():
+    schema = json.loads((SCHEMA_DIRECTORY / "procedure-read-v1.schema.json").read_text(encoding="utf-8"))
+    graph_schema = json.loads((SCHEMA_DIRECTORY / "procedure-graph-v1.schema.json").read_text(encoding="utf-8"))
+    registry = Registry().with_resource(graph_schema["$id"], Resource.from_contents(graph_schema))
+    validator = validator_for(schema)(schema, registry=registry)
+    graph = {
+        "schema_version": "threadforge.procedure-graph.v1",
+        "id": "http-procedure",
+        "project_id": "demo",
+        "title": "HTTP procedure",
+        "revision": 3,
+        "status": "approved",
+        "applicability": {"paths": ["src/**"], "modules": ["backend"]},
+        "nodes": [{"id": "check", "kind": "action", "instruction": "Run focused checks."}],
+        "edges": [],
+        "evidence": [],
+    }
+    complete = {
+        "schema_version": "threadforge.procedure-read.v1",
+        "procedure_id": "http-procedure",
+        "revision": 3,
+        "status": "complete",
+        "freshness": "verified",
+        "gaps": [],
+        "action_ready": False,
+        "guidance_only": True,
+        "execution_authorized": False,
+        "procedure": graph,
+    }
+    validator.validate(complete)
+    withheld = {key: value for key, value in complete.items() if key != "procedure"}
+    validator.validate({**withheld, "status": "incomplete", "freshness": "verified", "gaps": ["module context is missing"]})
+    validator.validate({**withheld, "status": "stale", "freshness": "stale", "gaps": ["source changed"]})
+    for invalid in (
+        {**complete, "action_ready": True},
+        {**complete, "execution_authorized": True},
+        {**complete, "gaps": ["scope mismatch"]},
+        {**complete, "status": "stale", "freshness": "stale"},
+        {**complete, "status": "complete", "procedure": None},
+        {**withheld, "status": "incomplete", "freshness": "verified", "gaps": []},
+    ):
+        with pytest.raises(ValidationError):
+            validator.validate(invalid)
+
+
 def test_mancode_coordination_summary_schemas_are_inert_and_identifier_safe():
     documents = {
         "mancode-claim-summary-v1.schema.json": {

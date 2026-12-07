@@ -1373,8 +1373,8 @@ func TestProcedureHTTPAndContextReadsWithholdPrivateLocalTraceReferences(t *test
 	}})
 
 	for _, target := range []string{
-		"/v1/procedures?project_id=demo",
-		"/v1/procedures/private-trace-http",
+		"/v1/procedures?project_id=demo&paths=pkg/main.go",
+		"/v1/procedures/private-trace-http?paths=pkg/main.go",
 	} {
 		recorder := httptest.NewRecorder()
 		handler.ServeHTTP(recorder, localRequest(http.MethodGet, target, nil))
@@ -1384,8 +1384,18 @@ func TestProcedureHTTPAndContextReadsWithholdPrivateLocalTraceReferences(t *test
 		if strings.Contains(recorder.Body.String(), privateTraceRef) {
 			t.Fatalf("GET %s exposed private local trace reference: %s", target, recorder.Body.String())
 		}
-		if !strings.Contains(recorder.Body.String(), "private-trace-http") || !strings.Contains(recorder.Body.String(), strings.Repeat("a", 64)) {
-			t.Fatalf("GET %s omitted the procedure or its redacted evidence digest: %s", target, recorder.Body.String())
+		if !strings.Contains(recorder.Body.String(), "private-trace-http") {
+			t.Fatalf("GET %s omitted the procedure metadata: %s", target, recorder.Body.String())
+		}
+		if strings.HasPrefix(target, "/v1/procedures?") {
+			if !strings.Contains(recorder.Body.String(), `"instructions_included":false`) ||
+				strings.Contains(recorder.Body.String(), strings.Repeat("a", 64)) ||
+				strings.Contains(recorder.Body.String(), `"nodes"`) || strings.Contains(recorder.Body.String(), `"evidence"`) {
+				t.Fatalf("procedure list returned guidance instead of metadata: %s", recorder.Body.String())
+			}
+		} else if !strings.Contains(recorder.Body.String(), strings.Repeat("a", 64)) ||
+			!strings.Contains(recorder.Body.String(), `"procedure"`) {
+			t.Fatalf("scoped procedure read omitted its sanitized graph/evidence digest: %s", recorder.Body.String())
 		}
 	}
 
@@ -1403,6 +1413,131 @@ func TestProcedureHTTPAndContextReadsWithholdPrivateLocalTraceReferences(t *test
 	stored, err := procedureStore.Get(context.Background(), "private-trace-http")
 	if err != nil || len(stored.Evidence) != 1 || stored.Evidence[0].LocalTraceRef != privateTraceRef {
 		t.Fatalf("local trace reference was not retained in private storage: graph=%#v error=%v", stored, err)
+	}
+}
+
+func TestProcedureHTTPGetEnforcesApplicabilityAndSourceFreshness(t *testing.T) {
+	root := t.TempDir()
+	sourcePath := filepath.Join(root, "src", "app.go")
+	if err := os.MkdirAll(filepath.Dir(sourcePath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(sourcePath, []byte("package app\nfunc Build() {}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	baseline, err := procedurefiles.FingerprintSources(root, []string{"src/app.go"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	procedures, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer procedures.Close()
+	graph := approvedGraphWithApplicability(t, procedures, "http-scoped-procedure",
+		proceduregraph.Applicability{Paths: []string{"src/**"}, Modules: []string{"backend"}}, baseline,
+		"HTTP_SCOPED_GUIDANCE_SENTINEL")
+	handler := NewHandlerWithProjectStoresRulesAndInventoryRoots(procedures, nil, nil, nil, "", "", root)
+
+	tests := []struct {
+		name       string
+		target     string
+		applicable bool
+	}{
+		{name: "missing both scopes", target: "/v1/procedures/" + graph.ID},
+		{name: "missing module", target: "/v1/procedures/" + graph.ID + "?paths=src/app.go"},
+		{name: "path mismatch", target: "/v1/procedures/" + graph.ID + "?paths=docs/readme.md&modules=backend"},
+		{name: "module mismatch", target: "/v1/procedures/" + graph.ID + "?paths=src/app.go&modules=frontend"},
+		{name: "matching scopes", target: "/v1/procedures/" + graph.ID + "?paths=src/app.go&modules=backend", applicable: true},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			recorder := httptest.NewRecorder()
+			handler.ServeHTTP(recorder, localRequest(http.MethodGet, test.target, nil))
+			if recorder.Code != http.StatusOK {
+				t.Fatalf("status %d: %s", recorder.Code, recorder.Body.String())
+			}
+			var response procedureReadResponse
+			if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
+				t.Fatal(err)
+			}
+			if response.SchemaVersion != "threadforge.procedure-read.v1" ||
+				response.ActionReady || !response.GuidanceOnly || response.ExecutionAuthorized {
+				t.Fatalf("procedure read lost versioned advisory-only contract: %#v", response)
+			}
+			if test.applicable {
+				if response.Status != "complete" || response.Freshness != "verified" || response.Procedure == nil ||
+					!strings.Contains(response.Procedure.Nodes[0].Instruction, "HTTP_SCOPED_GUIDANCE_SENTINEL") {
+					t.Fatalf("matching HTTP scope did not return verified guidance: %#v", response)
+				}
+				return
+			}
+			if response.Status != "incomplete" || response.Freshness != "verified" || response.Procedure != nil || len(response.Gaps) == 0 {
+				t.Fatalf("missing or mismatched HTTP scope exposed guidance or lost its gap: %#v", response)
+			}
+		})
+	}
+
+	unverifiedHandler := NewHandler(procedures, nil)
+	unverified := httptest.NewRecorder()
+	unverifiedHandler.ServeHTTP(unverified, localRequest(http.MethodGet,
+		"/v1/procedures/"+graph.ID+"?paths=src/app.go&modules=backend", nil))
+	var unverifiedResponse procedureReadResponse
+	if err := json.Unmarshal(unverified.Body.Bytes(), &unverifiedResponse); err != nil {
+		t.Fatal(err)
+	}
+	if unverified.Code != http.StatusOK || unverifiedResponse.Status != "incomplete" ||
+		unverifiedResponse.Freshness != "unverified" || unverifiedResponse.Procedure == nil {
+		t.Fatalf("caller-supplied applicability was incorrectly treated as source freshness proof: status=%d response=%#v", unverified.Code, unverifiedResponse)
+	}
+
+	invalid := httptest.NewRecorder()
+	handler.ServeHTTP(invalid, localRequest(http.MethodGet,
+		"/v1/procedures/"+graph.ID+"?paths=../secrets&modules=backend", nil))
+	if invalid.Code != http.StatusBadRequest {
+		t.Fatalf("unsafe HTTP scope context was accepted: status=%d response=%s", invalid.Code, invalid.Body.String())
+	}
+	callerFingerprint := httptest.NewRecorder()
+	handler.ServeHTTP(callerFingerprint, localRequest(http.MethodGet,
+		"/v1/procedures/"+graph.ID+"?paths=src/app.go&modules=backend&path_fingerprints=forged", nil))
+	if callerFingerprint.Code != http.StatusBadRequest {
+		t.Fatalf("unsupported caller fingerprint parameter was accepted: status=%d response=%s", callerFingerprint.Code, callerFingerprint.Body.String())
+	}
+
+	list := httptest.NewRecorder()
+	handler.ServeHTTP(list, localRequest(http.MethodGet, "/v1/procedures?project_id=demo", nil))
+	if list.Code != http.StatusOK || strings.Contains(list.Body.String(), "HTTP_SCOPED_GUIDANCE_SENTINEL") ||
+		strings.Contains(list.Body.String(), `"nodes"`) || !strings.Contains(list.Body.String(), `"instructions_included":false`) {
+		t.Fatalf("HTTP procedure list returned guidance instead of metadata: status=%d response=%s", list.Code, list.Body.String())
+	}
+	var listResponse proceduregraph.ProcedureListResponse
+	if err := json.Unmarshal(list.Body.Bytes(), &listResponse); err != nil {
+		t.Fatal(err)
+	}
+	if listResponse.SchemaVersion != proceduregraph.ProcedureListSchemaVersion || listResponse.TotalCount != 1 ||
+		len(listResponse.Procedures) != 1 || listResponse.Procedures[0].Status != "incomplete" ||
+		listResponse.Procedures[0].Freshness != "verified" || listResponse.Procedures[0].InstructionsIncluded {
+		t.Fatalf("HTTP metadata list did not preserve bounded scope/freshness status: %#v", listResponse)
+	}
+	duplicateProjectID := httptest.NewRecorder()
+	handler.ServeHTTP(duplicateProjectID, localRequest(http.MethodGet,
+		"/v1/procedures?project_id=demo&project_id=other", nil))
+	if duplicateProjectID.Code != http.StatusBadRequest {
+		t.Fatalf("ambiguous HTTP procedure list scope was accepted: status=%d response=%s", duplicateProjectID.Code, duplicateProjectID.Body.String())
+	}
+
+	if err := os.WriteFile(sourcePath, []byte("package app\nfunc Build() { changed := true; _ = changed }\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stale := httptest.NewRecorder()
+	handler.ServeHTTP(stale, localRequest(http.MethodGet,
+		"/v1/procedures/"+graph.ID+"?paths=src/app.go&modules=backend", nil))
+	var staleResponse procedureReadResponse
+	if err := json.Unmarshal(stale.Body.Bytes(), &staleResponse); err != nil {
+		t.Fatal(err)
+	}
+	if stale.Code != http.StatusOK || staleResponse.Status != "stale" || staleResponse.Freshness != "stale" || staleResponse.Procedure != nil {
+		t.Fatalf("HTTP procedure read exposed stale guidance: status=%d response=%#v", stale.Code, staleResponse)
 	}
 }
 
@@ -1783,12 +1918,20 @@ func approvedGraphWithEvidence(
 	t *testing.T, store *store.Store, id, applicablePath string,
 	sourceFiles []proceduregraph.PathFingerprint, evidence []proceduregraph.Evidence,
 ) proceduregraph.Graph {
+	return approvedGraphWithApplicability(t, store, id,
+		proceduregraph.Applicability{Paths: []string{applicablePath}}, sourceFiles, "Run the build checks before changes.", evidence...)
+}
+
+func approvedGraphWithApplicability(
+	t *testing.T, store *store.Store, id string, applicability proceduregraph.Applicability,
+	sourceFiles []proceduregraph.PathFingerprint, instruction string, evidence ...proceduregraph.Evidence,
+) proceduregraph.Graph {
 	t.Helper()
 	graph := proceduregraph.Graph{
 		SchemaVersion: proceduregraph.SchemaVersion, ID: id, ProjectID: "demo", Title: "Build procedure",
 		Revision: 1, Status: proceduregraph.StatusDraft,
-		Applicability: proceduregraph.Applicability{Paths: []string{applicablePath}},
-		Nodes:         []proceduregraph.Node{{ID: "check-build", Kind: proceduregraph.NodeAction, Instruction: "Run the build checks before changes."}},
+		Applicability: applicability,
+		Nodes:         []proceduregraph.Node{{ID: "check-build", Kind: proceduregraph.NodeAction, Instruction: instruction}},
 		SourceFiles:   sourceFiles,
 		Evidence:      evidence,
 	}

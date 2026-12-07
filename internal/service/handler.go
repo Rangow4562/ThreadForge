@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -99,6 +100,7 @@ type Handler struct {
 	inventoryScanGate    chan struct{}
 	inventoryHome        string
 	inventoryProjectRoot string
+	procedureProjectRoot string
 }
 
 func NewHandler(procedures *store.Store, traceStore *traces.Store) http.Handler {
@@ -121,7 +123,7 @@ func NewHandlerWithProjectStoresRulesAndInventoryRoots(procedures *store.Store, 
 	h := &Handler{
 		store: procedures, traces: traceStore, memory: memory, projectProcedures: projectProcedures,
 		ruleStoreDir: ruleStoreDir, securityScanGate: make(chan struct{}, 1), inventoryScanGate: make(chan struct{}, 1),
-		inventoryHome: inventoryHome, inventoryProjectRoot: inventoryProjectRoot,
+		inventoryHome: inventoryHome, inventoryProjectRoot: inventoryProjectRoot, procedureProjectRoot: inventoryProjectRoot,
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", h.health)
@@ -537,9 +539,33 @@ func (h *Handler) ingestOTLP(w http.ResponseWriter, r *http.Request, decodeJSON,
 }
 
 func (h *Handler) listProcedures(w http.ResponseWriter, r *http.Request) {
-	projectID := strings.TrimSpace(r.URL.Query().Get("project_id"))
+	query := r.URL.Query()
+	if err := validateProcedureQueryKeys(query, "project_id", "limit", "offset", "paths", "modules"); err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	if err := validateSingleProcedureQueryValues(query, "project_id", "limit", "offset"); err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	projectID := strings.TrimSpace(query.Get("project_id"))
 	if projectID == "" {
 		writeError(w, http.StatusBadRequest, errors.New("project_id is required"))
+		return
+	}
+	limit, err := queryInt(query.Get("limit"), 20, 1, 100)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	offset, err := queryInt(query.Get("offset"), 0, 0, 1_000_000)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	paths, modules := query["paths"], query["modules"]
+	if err := validateProcedureScopeInputs(paths, modules); err != nil {
+		writeError(w, http.StatusBadRequest, err)
 		return
 	}
 	graphs, err := h.store.ListProject(r.Context(), projectID)
@@ -547,21 +573,58 @@ func (h *Handler) listProcedures(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err)
 		return
 	}
-	approved := make([]proceduregraph.Graph, 0, len(graphs))
+	approvedGraphs := make([]proceduregraph.Graph, 0, len(graphs))
 	for _, graph := range graphs {
 		if graph.Status == proceduregraph.StatusApproved {
-			agentGraph, err := proceduregraph.SanitizeForAgent(graph)
-			if err != nil {
-				writeError(w, http.StatusInternalServerError, fmt.Errorf("sanitize approved procedure response: %w", err))
-				return
-			}
-			approved = append(approved, agentGraph)
+			approvedGraphs = append(approvedGraphs, graph)
 		}
 	}
-	writeJSON(w, http.StatusOK, approved)
+	sort.Slice(approvedGraphs, func(i, j int) bool { return approvedGraphs[i].ID < approvedGraphs[j].ID })
+	total := len(approvedGraphs)
+	if offset > total {
+		offset = total
+	}
+	end := offset + limit
+	if end > total {
+		end = total
+	}
+	page := approvedGraphs[offset:end]
+	currentByPath, fingerprintErr := h.fingerprintProceduresLocally(page)
+	items := make([]proceduregraph.ProcedureListItem, 0, len(page))
+	for _, graph := range page {
+		freshness, reason := h.procedureFreshness(graph, paths, currentByPath, fingerprintErr)
+		status := procedureStatusForFreshness(freshness)
+		gaps := procedureApplicabilityGaps(graph, paths, modules)
+		if len(gaps) > 0 && status != "stale" {
+			status = "incomplete"
+		}
+		if freshness != "verified" {
+			gaps = append(gaps, reason)
+		}
+		items = append(items, proceduregraph.ProcedureListItem{
+			ID: graph.ID, Revision: graph.Revision, Title: graph.Title,
+			Status: status, Freshness: freshness, Gaps: compactProcedureGaps(gaps),
+			InstructionsIncluded: false,
+		})
+	}
+	writeJSON(w, http.StatusOK, proceduregraph.ProcedureListResponse{
+		SchemaVersion: proceduregraph.ProcedureListSchemaVersion,
+		TotalCount:    total, Count: len(items), Offset: offset,
+		HasMore: end < total, NextOffset: end, Procedures: items,
+	})
 }
 
 func (h *Handler) getProcedure(w http.ResponseWriter, r *http.Request) {
+	query := r.URL.Query()
+	if err := validateProcedureQueryKeys(query, "paths", "modules"); err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	paths, modules := query["paths"], query["modules"]
+	if err := validateProcedureScopeInputs(paths, modules); err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
 	graph, err := h.store.Get(r.Context(), r.PathValue("id"))
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
@@ -575,12 +638,139 @@ func (h *Handler) getProcedure(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, store.ErrNotFound)
 		return
 	}
-	agentGraph, err := proceduregraph.SanitizeForAgent(graph)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, fmt.Errorf("sanitize approved procedure response: %w", err))
-		return
+	currentByPath, fingerprintErr := h.fingerprintProceduresLocally([]proceduregraph.Graph{graph})
+	freshness, reason := h.procedureFreshness(graph, paths, currentByPath, fingerprintErr)
+	scopeGaps := procedureApplicabilityGaps(graph, paths, modules)
+	gaps := append([]string(nil), scopeGaps...)
+	if freshness != "verified" {
+		gaps = append(gaps, reason)
 	}
-	writeJSON(w, http.StatusOK, agentGraph)
+	status := procedureStatusForFreshness(freshness)
+	scopeApplicable := len(scopeGaps) == 0 && proceduregraph.ApplicableToScope(graph, paths, modules)
+	if !scopeApplicable && status != "stale" {
+		status = "incomplete"
+	}
+	response := procedureReadResponse{
+		SchemaVersion: "threadforge.procedure-read.v1",
+		ProcedureID:   graph.ID, Revision: graph.Revision,
+		Status: status, Freshness: freshness, Gaps: compactProcedureGaps(gaps),
+		ActionReady: false, GuidanceOnly: true, ExecutionAuthorized: false,
+	}
+	if status != "stale" && scopeApplicable {
+		agentGraph, err := proceduregraph.SanitizeForAgent(graph)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, fmt.Errorf("sanitize approved procedure response: %w", err))
+			return
+		}
+		response.Procedure = &agentGraph
+	}
+	writeJSON(w, http.StatusOK, response)
+}
+
+type procedureReadResponse struct {
+	SchemaVersion       string                `json:"schema_version"`
+	ProcedureID         string                `json:"procedure_id"`
+	Revision            int                   `json:"revision"`
+	Status              string                `json:"status"`
+	Freshness           string                `json:"freshness"`
+	Gaps                []string              `json:"gaps"`
+	ActionReady         bool                  `json:"action_ready"`
+	GuidanceOnly        bool                  `json:"guidance_only"`
+	ExecutionAuthorized bool                  `json:"execution_authorized"`
+	Procedure           *proceduregraph.Graph `json:"procedure,omitempty"`
+}
+
+func validateProcedureScopeInputs(paths, modules []string) error {
+	if !proceduregraph.ApplicableToPaths(proceduregraph.Graph{}, paths) ||
+		!proceduregraph.ApplicableToModules(proceduregraph.Graph{}, modules) {
+		return errors.New("paths and modules must be valid repository-relative context within configured limits")
+	}
+	return nil
+}
+
+func validateProcedureQueryKeys(query map[string][]string, allowed ...string) error {
+	allowedKeys := make(map[string]struct{}, len(allowed))
+	for _, key := range allowed {
+		allowedKeys[key] = struct{}{}
+	}
+	for key := range query {
+		if _, ok := allowedKeys[key]; !ok {
+			return fmt.Errorf("unsupported procedure query parameter %q", key)
+		}
+	}
+	return nil
+}
+
+func validateSingleProcedureQueryValues(query map[string][]string, keys ...string) error {
+	for _, key := range keys {
+		if len(query[key]) > 1 {
+			return fmt.Errorf("procedure query parameter %q must be provided at most once", key)
+		}
+	}
+	return nil
+}
+
+func procedureApplicabilityGaps(graph proceduregraph.Graph, paths, modules []string) []string {
+	var gaps []string
+	if len(graph.Applicability.Paths) > 0 {
+		switch {
+		case len(paths) == 0:
+			gaps = append(gaps, "path context is missing for this procedure")
+		case !proceduregraph.ApplicableToPaths(graph, paths):
+			gaps = append(gaps, "supplied paths do not match this procedure's applicability scope")
+		}
+	}
+	if len(graph.Applicability.Modules) > 0 {
+		switch {
+		case len(modules) == 0:
+			gaps = append(gaps, "module context is missing for this procedure")
+		case !proceduregraph.ApplicableToModules(graph, modules):
+			gaps = append(gaps, "supplied modules do not match this procedure's applicability scope")
+		}
+	}
+	return gaps
+}
+
+func (h *Handler) procedureFreshness(
+	graph proceduregraph.Graph, paths []string, currentByPath map[string]string, fingerprintErr error,
+) (freshness, reason string) {
+	if strings.TrimSpace(h.procedureProjectRoot) == "" && len(graph.SourceFiles) > 0 {
+		return "unverified", "the HTTP service has no configured project root; caller paths cannot verify current source files"
+	}
+	if fingerprintErr != nil {
+		return "unverified", "current source fingerprints could not be read locally"
+	}
+	return freshnessFor(graph, currentByPath, paths)
+}
+
+func (h *Handler) fingerprintProceduresLocally(graphs []proceduregraph.Graph) (map[string]string, error) {
+	if strings.TrimSpace(h.procedureProjectRoot) == "" {
+		return map[string]string{}, nil
+	}
+	return fingerprintProceduresLocally(h.procedureProjectRoot, graphs)
+}
+
+func procedureStatusForFreshness(freshness string) string {
+	switch freshness {
+	case "verified":
+		return "complete"
+	case "stale":
+		return "stale"
+	default:
+		return "incomplete"
+	}
+}
+
+func compactProcedureGaps(gaps []string) []string {
+	if len(gaps) == 0 {
+		return []string{}
+	}
+	message := strings.Join(gaps, "; ")
+	characters := []rune(message)
+	if len(characters) > 512 {
+		message = string(characters[:512])
+	}
+	return []string{message}
 }
 
 func (h *Handler) listTasks(w http.ResponseWriter, r *http.Request) {

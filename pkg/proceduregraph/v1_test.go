@@ -455,6 +455,38 @@ func TestApplicableToPathMatchesWildcardPrefixBeforeRecursiveSuffix(t *testing.T
 	}
 }
 
+func TestApplicableToScopeRequiresMatchingPathAndModuleContext(t *testing.T) {
+	g := Graph{Applicability: Applicability{
+		Paths: []string{"src/**"}, Modules: []string{"backend"},
+	}}
+	tests := []struct {
+		name    string
+		paths   []string
+		modules []string
+		want    bool
+	}{
+		{name: "missing both scopes"},
+		{name: "missing path scope", modules: []string{"backend"}},
+		{name: "missing module scope", paths: []string{"src/main.go"}},
+		{name: "matching both", paths: []string{"src/main.go"}, modules: []string{"backend"}, want: true},
+		{name: "matching one of several paths", paths: []string{"docs/readme.md", "src/main.go"}, modules: []string{"backend"}, want: true},
+		{name: "path mismatch", paths: []string{"docs/readme.md"}, modules: []string{"backend"}},
+		{name: "module mismatch", paths: []string{"src/main.go"}, modules: []string{"frontend"}},
+		{name: "unsafe path", paths: []string{"../src/main.go"}, modules: []string{"backend"}},
+		{name: "empty module", paths: []string{"src/main.go"}, modules: []string{" "}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := ApplicableToScope(g, tt.paths, tt.modules); got != tt.want {
+				t.Fatalf("ApplicableToScope() = %t, want %t", got, tt.want)
+			}
+		})
+	}
+	if !ApplicableToScope(Graph{}, nil, nil) {
+		t.Fatal("unscoped graph should remain applicable without optional scope context")
+	}
+}
+
 func TestApplicableToPathAllowsCurrentDirectoryPrefix(t *testing.T) {
 	if !ApplicableToPath(passingGraph(), "./src/pkg/main.go") {
 		t.Fatal("expected a harmless current-directory prefix to normalize and match src/**")

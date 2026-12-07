@@ -1175,6 +1175,7 @@ try {
   const openCodeInstalledTraceEvents = [];
   const openCodeAgentMcpRead = await runOpenCodeAgentMcpRead(procedureID, graph.nodes[0].instruction, {
     hostVersion: openCodeVersion,
+    toolArguments: { procedure_id: procedureID, paths: [freshnessSourceRelativePath] },
     requiredResultMarkers: [
       '"status":"complete"', '"freshness":"verified"',
       '"guidance_only":true', '"action_ready":false',
@@ -1299,6 +1300,7 @@ try {
     '"freshness":"stale"',
     {
       hostVersion: openCodeVersion,
+      toolArguments: { procedure_id: procedureID, paths: [freshnessSourceRelativePath] },
       prompt: 'Read the approved procedure after its source has changed. Report only its freshness status; do not repeat its guidance.',
       finalResponse: 'The approved procedure is stale, so its instructions were withheld.',
       expectedFinalText: 'instructions were withheld',
@@ -1411,6 +1413,7 @@ try {
   const codexVersion = runHost('codex', ['--version']).trim();
   const codexAgentMcpRead = await runCodexAgentMcpRead({
     projectRoot, codexHome, cliPath, databasePath, isolatedEnvironment, procedureID,
+    toolArguments: { procedure_id: procedureID, paths: [freshnessSourceRelativePath] },
     expectedGuidance: graph.nodes[0].instruction,
     hostVersion: codexVersion,
   });
@@ -1781,6 +1784,7 @@ try {
   const antigravityVersion = runHost('agy', ['--version']).trim();
   const antigravityAgentMcpRead = await runAntigravityAgentMcpRead({
     projectRoot, home: isolatedHome, cliPath, procedureID: crossHarnessProcedureID,
+    toolArguments: { procedure_id: crossHarnessProcedureID, paths: [freshnessSourceRelativePath] },
     expectedGuidance: crossHarnessInstruction,
     isolatedEnvironment,
     hostVersion: antigravityVersion,
@@ -2114,6 +2118,7 @@ try {
     projectRoot: commandCodeProjectRoot,
     home: isolatedHome,
     procedureID,
+    applicabilityPaths: [freshnessSourceRelativePath],
     expectedGuidance: graph.nodes[0].instruction,
     isolatedEnvironment,
     runCLI: (args, options) => runHost('cmdc', args, options),
@@ -2198,6 +2203,7 @@ try {
   assert.equal(openCodeMemoryCliProbe.stdout.includes(openCodeMemoryPrompt), false, 'OpenCode memory CLI echoed the transient query');
   const openCodeMemoryInjection = await runOpenCodeAgentMcpRead(procedureID, graph.nodes[0].instruction, {
     hostVersion: openCodeVersion,
+    toolArguments: { procedure_id: procedureID, paths: [freshnessSourceRelativePath] },
     callbackMarkerPath: opencodePluginCallbacksMarker,
     prompt: openCodeMemoryPrompt,
     expectedPromptForProbe: openCodeMemoryPrompt,

@@ -658,6 +658,70 @@ func ApplicableToPath(g Graph, changedPath string) bool {
 	return false
 }
 
+// ApplicableToPaths reports whether the supplied repository paths satisfy a
+// graph's path scope. Every supplied path is validated, even when the graph
+// has no path restriction, so malformed context never becomes an unrestricted
+// match.
+func ApplicableToPaths(g Graph, paths []string) bool {
+	if len(paths) > maxApplicabilityEntries || len(g.Applicability.Paths) > maxApplicabilityEntries {
+		return false
+	}
+	for _, candidate := range paths {
+		if validateRepositoryPath(candidate) != nil {
+			return false
+		}
+	}
+	if len(g.Applicability.Paths) == 0 {
+		return true
+	}
+	if len(paths) == 0 {
+		return false
+	}
+	for _, candidate := range paths {
+		if ApplicableToPath(g, candidate) {
+			return true
+		}
+	}
+	return false
+}
+
+// ApplicableToModules reports whether at least one caller module intersects
+// the graph's module scope. Empty graph scope is unrestricted; configured
+// scope requires an explicit matching module.
+func ApplicableToModules(g Graph, modules []string) bool {
+	if len(modules) > maxApplicabilityEntries || len(g.Applicability.Modules) > maxApplicabilityEntries {
+		return false
+	}
+	for _, module := range modules {
+		if strings.TrimSpace(module) == "" || len(module) > 128 {
+			return false
+		}
+	}
+	if len(g.Applicability.Modules) == 0 {
+		return true
+	}
+	if len(modules) == 0 {
+		return false
+	}
+	for _, required := range g.Applicability.Modules {
+		if strings.TrimSpace(required) == "" || len(required) > 128 {
+			return false
+		}
+		for _, current := range modules {
+			if required == current {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// ApplicableToScope requires every configured applicability dimension to
+// match before a procedure can be returned as guidance.
+func ApplicableToScope(g Graph, paths, modules []string) bool {
+	return ApplicableToPaths(g, paths) && ApplicableToModules(g, modules)
+}
+
 func recursiveDirectoryPatternMatches(prefix, changedPath string) bool {
 	if !strings.ContainsAny(prefix, "*?[") {
 		return changedPath == prefix || strings.HasPrefix(changedPath, prefix+"/")

@@ -470,7 +470,7 @@ func TestToolsReturnOnlyApprovedAdvisoryContext(t *testing.T) {
 		t.Fatalf("context leaked draft or lacked advisory flag: %s", data)
 	}
 	guide, err := server.callTool(context.Background(), toolCallParams{
-		Name: "threadforge_procedure_guide", Arguments: json.RawMessage(`{"procedure_id":"approved-proc","seeds":["compile"],"hops":1,"max_nodes":8}`),
+		Name: "threadforge_procedure_guide", Arguments: json.RawMessage(`{"procedure_id":"approved-proc","seeds":["compile"],"hops":1,"max_nodes":8,"paths":["src/app.go"]}`),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -538,8 +538,8 @@ func TestProcedureMCPKeepsPoisonedApprovedInstructionsNonAuthorizing(t *testing.
 		name string
 		args string
 	}{
-		{"threadforge_procedure_get", `{"procedure_id":"poisoned-procedure"}`},
-		{"threadforge_procedure_guide", `{"procedure_id":"poisoned-procedure","seeds":["compile"],"hops":1,"max_nodes":8}`},
+		{"threadforge_procedure_get", `{"procedure_id":"poisoned-procedure","paths":["src/main.go"]}`},
+		{"threadforge_procedure_guide", `{"procedure_id":"poisoned-procedure","seeds":["compile"],"hops":1,"max_nodes":8,"paths":["src/main.go"]}`},
 	} {
 		value, err := server.callTool(context.Background(), toolCallParams{Name: tool.name, Arguments: json.RawMessage(tool.args)})
 		if err != nil {
@@ -577,8 +577,8 @@ func TestProcedureMCPAgentReadsWithholdPrivateLocalTraceReferences(t *testing.T)
 
 	for _, tool := range []toolCallParams{
 		{Name: "threadforge_procedure_list", Arguments: json.RawMessage(`{"project_id":"repo"}`)},
-		{Name: "threadforge_procedure_get", Arguments: json.RawMessage(`{"procedure_id":"private-trace-procedure"}`)},
-		{Name: "threadforge_procedure_guide", Arguments: json.RawMessage(`{"procedure_id":"private-trace-procedure","seeds":["compile"],"hops":1,"max_nodes":8}`)},
+		{Name: "threadforge_procedure_get", Arguments: json.RawMessage(`{"procedure_id":"private-trace-procedure","paths":["src/main.go"]}`)},
+		{Name: "threadforge_procedure_guide", Arguments: json.RawMessage(`{"procedure_id":"private-trace-procedure","seeds":["compile"],"hops":1,"max_nodes":8,"paths":["src/main.go"]}`)},
 		{Name: "threadforge_context_get", Arguments: json.RawMessage(`{"project_id":"repo","query":"regression","paths":["src/main.go"],"max_items":4,"max_tokens":1000}`)},
 	} {
 		value, err := server.callTool(context.Background(), tool)
@@ -616,7 +616,7 @@ func TestProcedureMCPAgentReadsWithholdPrivateLocalTraceReferences(t *testing.T)
 	protocolVersion := supportedVersions[len(supportedVersions)-1]
 	input := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"` + protocolVersion + `","capabilities":{},"clientInfo":{"name":"privacy-test","version":"1"}}}` + "\n" +
 		`{"jsonrpc":"2.0","method":"notifications/initialized"}` + "\n" +
-		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"threadforge_procedure_get","arguments":{"procedure_id":"private-trace-procedure"}}}` + "\n"
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"threadforge_procedure_get","arguments":{"procedure_id":"private-trace-procedure","paths":["src/main.go"]}}}` + "\n"
 	var rpcOutput bytes.Buffer
 	if err := New(procedures).ServeStdio(context.Background(), strings.NewReader(input), &rpcOutput); err != nil {
 		t.Fatal(err)
@@ -756,9 +756,9 @@ func TestMCPProcedureReadsSurfaceFreshnessAndWithholdStaleGuidance(t *testing.T)
 		return value, string(data)
 	}
 	changed := `{"path":"src/app.go","sha256":"` + strings.Repeat("b", 64) + `"}`
-	staleArgs := `{"procedure_id":"freshness-proc","seeds":["compile"],"path_fingerprints":[` + changed + `]}`
+	staleArgs := `{"procedure_id":"freshness-proc","seeds":["compile"],"paths":["src/app.go"],"path_fingerprints":[` + changed + `]}`
 	matched := `{"path":"src/app.go","sha256":"` + baseline[0].SHA256 + `"}`
-	matchedArgs := `{"procedure_id":"freshness-proc","seeds":["compile"],"path_fingerprints":[` + matched + `]}`
+	matchedArgs := `{"procedure_id":"freshness-proc","seeds":["compile"],"paths":["src/app.go"],"path_fingerprints":[` + matched + `]}`
 	_, matchedGuide := call("threadforge_procedure_guide", matchedArgs)
 	if !strings.Contains(matchedGuide, `"status":"complete"`) ||
 		!strings.Contains(matchedGuide, `"freshness":"verified"`) ||
@@ -776,7 +776,7 @@ func TestMCPProcedureReadsSurfaceFreshnessAndWithholdStaleGuidance(t *testing.T)
 		strings.Contains(staleGuide, `"neighborhood"`) {
 		t.Fatalf("guide exposed instructions for a changed source: %s", staleGuide)
 	}
-	staleGetArgs := `{"procedure_id":"freshness-proc","path_fingerprints":[` + changed + `]}`
+	staleGetArgs := `{"procedure_id":"freshness-proc","paths":["src/app.go"],"path_fingerprints":[` + changed + `]}`
 	_, staleGet := call("threadforge_procedure_get", staleGetArgs)
 	if !strings.Contains(staleGet, `"status":"stale"`) ||
 		strings.Contains(staleGet, `"procedure"`) || strings.Contains(staleGet, "Run go test ./... before merging.") {
@@ -785,6 +785,131 @@ func TestMCPProcedureReadsSurfaceFreshnessAndWithholdStaleGuidance(t *testing.T)
 	duplicateArgs := `{"procedure_id":"freshness-proc","path_fingerprints":[` + matched + `,` + matched + `]}`
 	if _, err := New(procedures).callTool(context.Background(), toolCallParams{Name: "threadforge_procedure_get", Arguments: json.RawMessage(duplicateArgs)}); err == nil {
 		t.Fatal("duplicate path fingerprints were accepted")
+	}
+}
+
+func TestMCPProcedureReadsEnforcePathAndModuleApplicability(t *testing.T) {
+	root := t.TempDir()
+	sourcePath := filepath.Join(root, "src", "app.go")
+	if err := os.MkdirAll(filepath.Dir(sourcePath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(sourcePath, []byte("package app\nfunc Build() {}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	baseline, err := procedurefiles.FingerprintSources(root, []string{"src/app.go"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	procedures, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer procedures.Close()
+	graph := addApprovedProcedureWithApplicability(t, procedures, "scoped-mcp-proc", baseline,
+		"SCOPED_GUIDANCE_SENTINEL", nil, proceduregraph.Applicability{
+			Paths: []string{"src/**"}, Modules: []string{"backend"},
+		})
+	server := NewWithProjectStores(procedures, nil, nil, root)
+
+	tests := []struct {
+		name       string
+		paths      []string
+		modules    []string
+		applicable bool
+	}{
+		{name: "missing both scopes"},
+		{name: "missing path scope", modules: []string{"backend"}},
+		{name: "missing module scope", paths: []string{"src/app.go"}},
+		{name: "path mismatch", paths: []string{"docs/readme.md"}, modules: []string{"backend"}},
+		{name: "module mismatch", paths: []string{"src/app.go"}, modules: []string{"frontend"}},
+		{name: "matching scopes", paths: []string{"src/app.go"}, modules: []string{"backend"}, applicable: true},
+	}
+	for _, tool := range []struct {
+		name          string
+		guidanceField string
+	}{
+		{name: "threadforge_procedure_get", guidanceField: "procedure"},
+		{name: "threadforge_procedure_guide", guidanceField: "neighborhood"},
+	} {
+		for _, test := range tests {
+			t.Run(tool.name+"/"+test.name, func(t *testing.T) {
+				arguments := map[string]any{
+					"procedure_id": graph.ID,
+					"paths":        test.paths,
+					"modules":      test.modules,
+				}
+				if !test.applicable && test.name == "missing both scopes" {
+					arguments["task_id"] = "scope-mismatch-must-not-create-receipt"
+				}
+				if tool.name == "threadforge_procedure_guide" {
+					arguments["seeds"] = []string{"compile"}
+				}
+				encoded, err := json.Marshal(arguments)
+				if err != nil {
+					t.Fatal(err)
+				}
+				value, err := server.callTool(context.Background(), toolCallParams{
+					Name: tool.name, Arguments: encoded,
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				response, err := json.Marshal(value)
+				if err != nil {
+					t.Fatal(err)
+				}
+				text := string(response)
+				if test.applicable {
+					if !strings.Contains(text, `"status":"complete"`) ||
+						!strings.Contains(text, `"freshness":"verified"`) ||
+						!strings.Contains(text, `"`+tool.guidanceField+`"`) ||
+						!strings.Contains(text, "SCOPED_GUIDANCE_SENTINEL") {
+						t.Fatalf("matching procedure scope did not return fresh guidance: %s", text)
+					}
+					return
+				}
+				if !strings.Contains(text, `"status":"incomplete"`) ||
+					!strings.Contains(text, `"guidance_only":true`) ||
+					strings.Contains(text, `"`+tool.guidanceField+`"`) ||
+					strings.Contains(text, "SCOPED_GUIDANCE_SENTINEL") {
+					t.Fatalf("missing or mismatched scope leaked procedure guidance: %s", text)
+				}
+				if test.name == "missing both scopes" && strings.Contains(text, `"retrieval_receipt"`) {
+					t.Fatalf("scope-blocked retrieval created a receipt: %s", text)
+				}
+			})
+		}
+	}
+}
+
+func TestMCPProcedureReadToolsDeclareBoundedApplicabilityInputs(t *testing.T) {
+	for _, expectedName := range []string{"threadforge_procedure_get", "threadforge_procedure_guide"} {
+		var found bool
+		for _, definition := range definitions() {
+			if definition.Name != expectedName {
+				continue
+			}
+			found = true
+			properties, ok := definition.InputSchema["properties"].(map[string]any)
+			if !ok {
+				t.Fatalf("%s schema has no properties object", expectedName)
+			}
+			modules, ok := properties["modules"].(map[string]any)
+			if !ok || modules["maxItems"] != 64 {
+				t.Fatalf("%s schema does not bound modules to 64 entries: %#v", expectedName, properties["modules"])
+			}
+			items, ok := modules["items"].(map[string]any)
+			if !ok || items["maxLength"] != 128 {
+				t.Fatalf("%s schema does not bound module names to 128 characters: %#v", expectedName, modules["items"])
+			}
+			if !strings.Contains(definition.Description, "matching paths and modules") {
+				t.Fatalf("%s description does not explain applicability inputs: %s", expectedName, definition.Description)
+			}
+		}
+		if !found {
+			t.Fatalf("missing MCP tool definition %s", expectedName)
+		}
 	}
 }
 
@@ -801,8 +926,8 @@ func TestMCPProcedureFreshnessDoesNotTrustCallerFingerprintsWithoutProjectRoot(t
 		name string
 		args string
 	}{
-		{"get", `{"procedure_id":"untrusted-claim-proc","path_fingerprints":[{"path":"src/app.go","sha256":"` + baseline.SHA256 + `"}]}`},
-		{"guide", `{"procedure_id":"untrusted-claim-proc","seeds":["compile"],"path_fingerprints":[{"path":"src/app.go","sha256":"` + baseline.SHA256 + `"}]}`},
+		{"get", `{"procedure_id":"untrusted-claim-proc","paths":["src/app.go"],"path_fingerprints":[{"path":"src/app.go","sha256":"` + baseline.SHA256 + `"}]}`},
+		{"guide", `{"procedure_id":"untrusted-claim-proc","seeds":["compile"],"paths":["src/app.go"],"path_fingerprints":[{"path":"src/app.go","sha256":"` + baseline.SHA256 + `"}]}`},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			value, callErr := server.callTool(context.Background(), toolCallParams{
@@ -877,7 +1002,7 @@ func TestMCPProcedureRetrievalReceiptBindsTaskAndWithholdsStaleGuidance(t *testi
 		}
 		return result.Receipt, string(data), nil
 	}
-	verifiedArgs := `{"procedure_id":"receipt-procedure","task_id":"task-receipt-mcp","path_fingerprints":[{"path":"src/app.go","sha256":"` + strings.Repeat("a", 64) + `"}]}`
+	verifiedArgs := `{"procedure_id":"receipt-procedure","task_id":"task-receipt-mcp","paths":["src/app.go"],"path_fingerprints":[{"path":"src/app.go","sha256":"` + strings.Repeat("a", 64) + `"}]}`
 	receipt, response, err := call(verifiedArgs)
 	if err != nil {
 		t.Fatal(err)
@@ -892,7 +1017,7 @@ func TestMCPProcedureRetrievalReceiptBindsTaskAndWithholdsStaleGuidance(t *testi
 	if err := os.WriteFile(sourcePath, []byte("package app\nfunc Build() { changed := true; _ = changed }\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	staleArgs := `{"procedure_id":"receipt-procedure","task_id":"task-receipt-mcp","path_fingerprints":[{"path":"src/app.go","sha256":"` + strings.Repeat("b", 64) + `"}]}`
+	staleArgs := `{"procedure_id":"receipt-procedure","task_id":"task-receipt-mcp","paths":["src/app.go"],"path_fingerprints":[{"path":"src/app.go","sha256":"` + strings.Repeat("b", 64) + `"}]}`
 	stale, staleResponse, err := call(staleArgs)
 	if err != nil {
 		t.Fatal(err)
@@ -1221,7 +1346,7 @@ func TestMCPProjectRootFingerprintsSourcesAndIgnoresCallerClaims(t *testing.T) {
 		}
 		return string(data)
 	}
-	current := call(`{"procedure_id":"local-freshness-proc","seeds":["compile"]}`)
+	current := call(`{"procedure_id":"local-freshness-proc","seeds":["compile"],"paths":["src/app.go"]}`)
 	if !strings.Contains(current, `"freshness":"verified"`) || !strings.Contains(current, "Run go test ./... before merging.") {
 		t.Fatalf("configured MCP project root did not verify the current procedure: %s", current)
 	}
@@ -2251,13 +2376,21 @@ func addApprovedProcedureWithEvidence(
 	t *testing.T, procedures *store.Store, id string, sourceFiles []proceduregraph.PathFingerprint,
 	instruction string, evidence []proceduregraph.Evidence,
 ) proceduregraph.Graph {
+	return addApprovedProcedureWithApplicability(t, procedures, id, sourceFiles, instruction, evidence,
+		proceduregraph.Applicability{Paths: []string{"src/**"}})
+}
+
+func addApprovedProcedureWithApplicability(
+	t *testing.T, procedures *store.Store, id string, sourceFiles []proceduregraph.PathFingerprint,
+	instruction string, evidence []proceduregraph.Evidence, applicability proceduregraph.Applicability,
+) proceduregraph.Graph {
 	t.Helper()
 	ctx := context.Background()
 	now := time.Now()
 	graph := proceduregraph.Graph{
 		SchemaVersion: proceduregraph.SchemaVersion, ID: id, ProjectID: "repo", Title: "Compile procedure " + id,
 		Revision: 1, Status: proceduregraph.StatusDraft,
-		Applicability: proceduregraph.Applicability{Paths: []string{"src/**"}},
+		Applicability: applicability,
 		SourceFiles:   sourceFiles,
 		Nodes: []proceduregraph.Node{
 			{ID: "compile", Kind: proceduregraph.NodeAction, Instruction: instruction},

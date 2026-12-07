@@ -4560,16 +4560,23 @@ func guideProcedure(args []string, stdout, stderr io.Writer) int {
 	seed := fs.String("seed", "", "starting node identifier")
 	hops := fs.Int("hops", 2, "maximum graph hops (0-8)")
 	maxNodes := fs.Int("max-nodes", 32, "maximum returned nodes (1-256)")
+	var paths, modules repeatedStringFlag
+	fs.Var(&paths, "path", "repository-relative path for applicability (repeatable, max 64)")
+	fs.Var(&modules, "module", "module name for applicability (repeatable, max 64)")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
 	if *file == "" || *seed == "" || fs.NArg() != 0 {
-		_, _ = fmt.Fprintln(stderr, "usage: threadforge procedure guide --file <path> --seed <node> [--hops 2] [--max-nodes 32]")
+		_, _ = fmt.Fprintln(stderr, "usage: threadforge procedure guide --file <path> --seed <node> [--path <relative-path> ...] [--module <name> ...] [--hops 2] [--max-nodes 32]")
 		return 2
 	}
 	graph, err := readGraph(*file)
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, err)
+		return 1
+	}
+	if !proceduregraph.ApplicableToScope(graph, paths, modules) {
+		_, _ = fmt.Fprintln(stderr, "procedure applicability is incomplete or does not match the supplied --path/--module context; guidance withheld")
 		return 1
 	}
 	result, err := proceduregraph.BoundedNeighborhood(graph, []string{*seed}, *hops, *maxNodes)
@@ -4743,5 +4750,5 @@ Commands:
   procedure show --id <id> [--db <path>]
   procedure list --project-id <id> [--db <path>]
   procedure audit --id <id> [--db <path>]
-  procedure guide --file <path> --seed <node> [--hops 2] [--max-nodes 32]`)+"\n")
+  procedure guide --file <path> --seed <node> [--path <relative-path> ...] [--module <name> ...] [--hops 2] [--max-nodes 32]`)+"\n")
 }

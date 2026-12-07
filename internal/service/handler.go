@@ -815,46 +815,15 @@ func (h *Handler) serveContext(w http.ResponseWriter, r *http.Request, expectedV
 }
 
 func matchesPaths(graph proceduregraph.Graph, paths []string) bool {
-	if len(graph.Applicability.Paths) > 0 && len(paths) == 0 {
-		return false
-	}
-	if len(graph.Applicability.Paths) == 0 {
-		return true
-	}
-	for _, changed := range paths {
-		if proceduregraph.ApplicableToPath(graph, changed) {
-			return true
-		}
-	}
-	return false
+	return proceduregraph.ApplicableToPaths(graph, paths)
 }
 
 func matchesProcedureApplicability(graph proceduregraph.Graph, paths, modules []string) bool {
-	return matchesProcedureModules(graph, modules) && matchesPaths(graph, paths)
+	return proceduregraph.ApplicableToScope(graph, paths, modules)
 }
 
 func matchesProcedureModules(graph proceduregraph.Graph, modules []string) bool {
-	if len(graph.Applicability.Modules) > 0 {
-		if len(modules) == 0 {
-			return false
-		}
-		matched := false
-		for _, required := range graph.Applicability.Modules {
-			for _, current := range modules {
-				if required == current {
-					matched = true
-					break
-				}
-			}
-			if matched {
-				break
-			}
-		}
-		if !matched {
-			return false
-		}
-	}
-	return true
+	return proceduregraph.ApplicableToModules(graph, modules)
 }
 
 func queryTerms(query string) []string {

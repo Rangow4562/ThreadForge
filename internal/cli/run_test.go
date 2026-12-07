@@ -401,6 +401,48 @@ func TestProcedureValidateCommand(t *testing.T) {
 	}
 }
 
+func TestProcedureGuideRequiresMatchingApplicabilityContext(t *testing.T) {
+	var graph proceduregraph.Graph
+	if err := json.Unmarshal([]byte(approvedFixture), &graph); err != nil {
+		t.Fatal(err)
+	}
+	graph.Applicability.Modules = []string{"backend"}
+	encoded, err := json.Marshal(graph)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(t.TempDir(), "scoped-graph.json")
+	if err := os.WriteFile(file, encoded, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, test := range []struct {
+		name string
+		args []string
+		want int
+	}{
+		{name: "missing context", args: []string{"procedure", "guide", "--file", file, "--seed", "start"}, want: 1},
+		{name: "path mismatch", args: []string{"procedure", "guide", "--file", file, "--seed", "start", "--path", "docs/readme.md", "--module", "backend"}, want: 1},
+		{name: "module mismatch", args: []string{"procedure", "guide", "--file", file, "--seed", "start", "--path", "src/main.go", "--module", "frontend"}, want: 1},
+		{name: "matching context", args: []string{"procedure", "guide", "--file", file, "--seed", "start", "--path", "src/main.go", "--module", "backend"}},
+		{name: "unsafe path", args: []string{"procedure", "guide", "--file", file, "--seed", "start", "--path", "../secrets", "--module", "backend"}, want: 1},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			code := Run(test.args, &stdout, &stderr)
+			if code != test.want {
+				t.Fatalf("code=%d want=%d stdout=%q stderr=%q", code, test.want, stdout.String(), stderr.String())
+			}
+			if test.want != 0 && (stdout.Len() != 0 || !strings.Contains(stderr.String(), "guidance withheld")) {
+				t.Fatalf("mismatched scope returned guidance or lacked a diagnostic: stdout=%q stderr=%q", stdout.String(), stderr.String())
+			}
+			if test.want == 0 && !strings.Contains(stdout.String(), `"nodes"`) {
+				t.Fatalf("matching applicability context did not return bounded guidance: %s", stdout.String())
+			}
+		})
+	}
+}
+
 func TestInventoryScanCommandIsMetadataOnlyAndRequiresExplicitContentOptInElsewhere(t *testing.T) {
 	home := t.TempDir()
 	project := t.TempDir()
@@ -4659,7 +4701,7 @@ func TestTraceCapturedProcedureCanBePublishedAndRetrievedAcrossHarnesses(t *test
 			"%s\n%s\n%s\n",
 			`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"opencode","version":"test"}}}`,
 			`{"jsonrpc":"2.0","method":"notifications/initialized"}`,
-			fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"tools/call","params":{"name":"threadforge_procedure_get","arguments":{"procedure_id":%q}}}`, requestID, draft.ID),
+			fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"tools/call","params":{"name":"threadforge_procedure_get","arguments":{"procedure_id":%q,"paths":["src/agent.go"]}}}`, requestID, draft.ID),
 		)
 		var output bytes.Buffer
 		if err := server.ServeStdio(context.Background(), strings.NewReader(input), &output); err != nil {

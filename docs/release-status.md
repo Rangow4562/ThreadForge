@@ -8,6 +8,10 @@ As of December 7, the latest public stable release remains `v0.5.0` (published N
 
 Threadforge remains **not production/cutover ready**. Complete documented feature and host parity; populated-source migration, reconciliation, and rollback; independent held-out efficacy/cost/no-regression evidence; human legal, privacy, security, and public-name approvals; a corrected and verified release candidate; rollback rehearsal; signed approvals; and explicit cutover authorization remain open. Do not publish a new release or retire legacy systems until all acceptance gates pass.
 
+## Follow-up verification — December 7, 2026
+
+After the status snapshot above, documentation-only commit `92f040278d6cae4ea1d777a5c728869a6b25f7d6` was pushed to PR #25. Its exact-head hosted run `47804025034` completed successfully with 31 successful checks, six pull-request-policy skips, zero failures/cancellations, and `Required CI gate` successful. The PR still has no submitted review and remains blocked by the required write-access approval. This is verification of the 92f0402 tree; later documentation-only changes must be validated separately.
+
 ## Historical main and cutover state — November 29, 2026 (superseded above)
 
 `main` is at `36743c8e46c42c3aca57a7f2c2057c08dc39f7c2`. The latest `Threadforge test gates` push run for that exact commit is `45794067847` and completed successfully on November 26. On November 29, `pwsh -NoProfile -File .\test.ps1` passed all 33 configured checks (zero failures, blocked checks, or script-level skips) from a fresh worktree based on that `main` commit with the candidate `.gitattributes` LF checkout rule applied. This PR changes checkout configuration and readiness documentation only; no application source behavior was changed.

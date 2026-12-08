@@ -40,6 +40,23 @@ MAX_LICENSE_FILES = 10_000
 MAX_LICENSE_BYTES = 64 * 1024 * 1024
 MAX_SINGLE_FILE_BYTES = 16 * 1024 * 1024
 SOURCE_COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
+BEACON_UPSTREAM_REPOSITORY = "https://github.com/Asymptote-Labs/agent-beacon"
+PINNED_SOURCE_URL_OVERRIDES = {
+    "github.com/asymptote-labs/agent-beacon/cli/beacon": {
+        "source_commit": "c8d56ada361eb7cb4d1eae1fe7b0e2fe69f36558",
+        "upstream_license_path": "LICENSE",
+        "vendored_license_path": "third_party/beacon-sessionreaders/LICENSE",
+        "vendored_license_sha256": "d662d451c78fd686b55990f591ffba5ff73c15f1bf11586e6960b68e1ff92a47",
+        "license_expression": "MIT",
+    },
+    "github.com/asymptote-labs/agent-beacon/pkg/asymptoteobserve": {
+        "source_commit": "5303224c63ddb73b7c2a125278f4233d807348d9",
+        "upstream_license_path": "LICENSE",
+        "vendored_license_path": "third_party/agent-beacon/pkg/asymptoteobserve/LICENSE",
+        "vendored_license_sha256": "d662d451c78fd686b55990f591ffba5ff73c15f1bf11586e6960b68e1ff92a47",
+        "license_expression": "MIT",
+    },
+}
 
 
 class LicenseEvidenceError(ValueError):
@@ -137,6 +154,69 @@ def _sha256_file(path: Path) -> str:
         for chunk in iter(lambda: stream.read(1024 * 1024), b""):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+def _apply_pinned_source_url_overrides(
+    rows: list[dict[str, str]], *, repository_root: Path
+) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
+    root = repository_root.resolve()
+    normalized: list[dict[str, str]] = []
+    applied: list[dict[str, str]] = []
+    for row in rows:
+        override = PINNED_SOURCE_URL_OVERRIDES.get(row["package"])
+        if override is None or row["license_url"].casefold() != "unknown":
+            normalized.append(row)
+            continue
+        if row["license_expression"] != override["license_expression"]:
+            raise LicenseEvidenceError(
+                f"pinned source URL override has an unexpected license expression for {row['package']}"
+            )
+
+        relative_path = Path(override["vendored_license_path"])
+        if relative_path.is_absolute() or ".." in relative_path.parts:
+            raise LicenseEvidenceError("pinned vendored license path is unsafe")
+        local_license = root / relative_path
+        try:
+            resolved_license = local_license.resolve(strict=True)
+            resolved_license.relative_to(root)
+        except (OSError, ValueError) as error:
+            raise LicenseEvidenceError(
+                f"pinned vendored license file is unavailable for {row['package']}"
+            ) from error
+        cursor = root
+        for part in relative_path.parts:
+            cursor = cursor / part
+            if cursor.is_symlink():
+                raise LicenseEvidenceError("pinned vendored license path contains a symlink")
+        if not resolved_license.is_file():
+            raise LicenseEvidenceError("pinned vendored license is not a regular file")
+        actual_license_sha256 = _sha256_file(resolved_license)
+        if actual_license_sha256 != override["vendored_license_sha256"]:
+            raise LicenseEvidenceError(
+                f"pinned vendored license hash changed for {row['package']}"
+            )
+
+        resolved_url = (
+            f"{BEACON_UPSTREAM_REPOSITORY}/blob/{override['source_commit']}/"
+            f"{override['upstream_license_path']}"
+        )
+        normalized.append({**row, "license_url": resolved_url})
+        applied.append(
+            {
+                "package": row["package"],
+                "scanner_license_url": row["license_url"],
+                "resolved_license_url": resolved_url,
+                "source_repository": BEACON_UPSTREAM_REPOSITORY,
+                "source_commit": override["source_commit"],
+                "upstream_license_path": override["upstream_license_path"],
+                "vendored_license_path": override["vendored_license_path"],
+                "vendored_license_sha256": actual_license_sha256,
+            }
+        )
+    return (
+        sorted(normalized, key=lambda row: (row["package"], row["license_url"], row["license_expression"])),
+        sorted(applied, key=lambda item: (item["package"], item["source_commit"])),
+    )
 
 
 def _resolve_go_executable(value: str) -> Path:
@@ -290,7 +370,9 @@ def build_license_evidence(
             go_executable=selected_go,
             run=run,
         )
-        rows = _parse_report(report.stdout)
+        rows, source_url_overrides = _apply_pinned_source_url_overrides(
+            _parse_report(report.stdout), repository_root=Path(__file__).resolve().parents[1]
+        )
         saved = _run_tool(
             go_licenses,
             "save",
@@ -324,6 +406,8 @@ def build_license_evidence(
             "license_review_required": True,
             "release_clearance": False,
             "license_record_count": len(rows),
+            "source_url_override_count": len(source_url_overrides),
+            "source_url_overrides": source_url_overrides,
             "license_url_unknown_count": sum(
                 row["license_url"].casefold() == "unknown" for row in rows
             ),
@@ -341,7 +425,9 @@ def build_license_evidence(
             "This bundle contains license-scanner output and notice files for one exact "
             "Threadforge CLI target. `report.csv` records the scanner's package, source URL, "
             "and license-expression classification; `licenses/` contains files returned by "
-            "the scanner's save operation.\n\n"
+            "the scanner's save operation. Any pinned source URL overrides retain the scanner's "
+            "original value, upstream commit, and vendored license-file SHA-256 in `evidence.json`. "
+            "They resolve attribution only and do not change license-review status.\n\n"
             f"Source commit: `{source_commit}`. Target: `{goos}/{goarch}`. "
             f"Scanner: `{TOOL_MODULE}@{TOOL_VERSION}`.\n\n"
             "All license records remain unreviewed. Scanner classifications are evidence, "
@@ -395,6 +481,7 @@ def main(argv: list[str] | None = None) -> int:
             "license_review_required",
             "release_clearance",
             "license_record_count",
+            "source_url_override_count",
             "license_url_unknown_count",
             "unknown_license_expression_count",
             "saved_notice_file_count",

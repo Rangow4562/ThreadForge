@@ -94,6 +94,8 @@ def test_packages_deterministic_notice_archive_and_explicit_review_status(tmp_pa
     assert summary["scanner"]["binary_sha256"] == hashlib.sha256(tool.read_bytes()).hexdigest()
     assert len(summary["go_executable_sha256"]) == 64
     assert summary["license_record_count"] == 2
+    assert summary["source_url_override_count"] == 0
+    assert summary["source_url_overrides"] == []
     assert summary["license_url_unknown_count"] == 1
     assert summary["unknown_license_expression_count"] == 0
     assert summary["license_review_status"] == "unreviewed"
@@ -110,6 +112,84 @@ def test_packages_deterministic_notice_archive_and_explicit_review_status(tmp_pa
     assert indexed["release_clearance"] is False
     rows = list(csv.DictReader(io.StringIO(members[prefix + "report.csv"].decode())))
     assert [row["package"] for row in rows] == ["example.com/alpha", "example.com/zeta"]
+
+
+def test_pinned_beacon_source_url_overrides_bind_to_upstream_commit_and_license_hash(tmp_path):
+    report = (
+        "github.com/asymptote-labs/agent-beacon/cli/beacon,Unknown,MIT\n"
+        "github.com/asymptote-labs/agent-beacon/pkg/asymptoteobserve,Unknown,MIT\n"
+    )
+    output, summary, _, _ = build(tmp_path, "beacon.tar.gz", report=report)
+
+    assert summary["source_url_override_count"] == 2
+    assert summary["license_url_unknown_count"] == 0
+    assert summary["license_review_status"] == "unreviewed"
+    assert summary["release_clearance"] is False
+    overrides = {item["package"]: item for item in summary["source_url_overrides"]}
+    assert overrides["github.com/asymptote-labs/agent-beacon/cli/beacon"] == {
+        "package": "github.com/asymptote-labs/agent-beacon/cli/beacon",
+        "scanner_license_url": "Unknown",
+        "resolved_license_url": (
+            "https://github.com/Asymptote-Labs/agent-beacon/blob/"
+            "c8d56ada361eb7cb4d1eae1fe7b0e2fe69f36558/LICENSE"
+        ),
+        "source_repository": "https://github.com/Asymptote-Labs/agent-beacon",
+        "source_commit": "c8d56ada361eb7cb4d1eae1fe7b0e2fe69f36558",
+        "upstream_license_path": "LICENSE",
+        "vendored_license_path": "third_party/beacon-sessionreaders/LICENSE",
+        "vendored_license_sha256": "d662d451c78fd686b55990f591ffba5ff73c15f1bf11586e6960b68e1ff92a47",
+    }
+    root = Path(__file__).resolve().parents[2]
+    ledger = (root / "THIRD_PARTY.md").read_text(encoding="utf-8")
+    assert EVIDENCE.BEACON_UPSTREAM_REPOSITORY in ledger
+    assert "c8d56ada361eb7cb4d1eae1fe7b0e2fe69f36558" in ledger
+    assert "5303224c63ddb73b7c2a125278f4233d807348d9" in ledger
+    with tarfile.open(output, "r:gz") as archive:
+        members = {item.name: archive.extractfile(item).read() for item in archive.getmembers()}
+    prefix = "go-license-evidence/"
+    evidence = json.loads(members[prefix + "evidence.json"])
+    assert evidence["source_url_override_count"] == 2
+    rows = list(csv.DictReader(io.StringIO(members[prefix + "report.csv"].decode())))
+    assert all(
+        row["license_url"].startswith(
+            "https://github.com/Asymptote-Labs/agent-beacon/blob/"
+        )
+        for row in rows
+    )
+    assert "scanner's original value" in members[prefix + "README.md"].decode()
+
+
+def test_pinned_beacon_source_url_override_fails_if_vendored_license_changes(tmp_path):
+    package = "github.com/asymptote-labs/agent-beacon/cli/beacon"
+    relative = EVIDENCE.PINNED_SOURCE_URL_OVERRIDES[package]["vendored_license_path"]
+    local_license = tmp_path / relative
+    local_license.parent.mkdir(parents=True)
+    local_license.write_bytes(b"not the pinned upstream license\n")
+
+    with pytest.raises(EVIDENCE.LicenseEvidenceError, match="license hash changed"):
+        EVIDENCE._apply_pinned_source_url_overrides(
+            [{"package": package, "license_url": "Unknown", "license_expression": "MIT"}],
+            repository_root=tmp_path,
+        )
+
+
+def test_pinned_beacon_source_url_override_preserves_scanner_urls_and_other_packages():
+    beacon_package = "github.com/asymptote-labs/agent-beacon/cli/beacon"
+    rows = [
+        {
+            "package": beacon_package,
+            "license_url": "https://example.test/LICENSE",
+            "license_expression": "MIT",
+        },
+        {"package": "example.com/other", "license_url": "Unknown", "license_expression": "MIT"},
+    ]
+    normalized, overrides = EVIDENCE._apply_pinned_source_url_overrides(
+        rows, repository_root=SCRIPT_PATH.parents[1]
+    )
+    by_package = {item["package"]: item for item in normalized}
+    assert by_package[beacon_package]["license_url"] == "https://example.test/LICENSE"
+    assert by_package["example.com/other"]["license_url"] == "Unknown"
+    assert overrides == []
 
 
 def test_rejects_unknown_license_expression_before_saving(tmp_path):

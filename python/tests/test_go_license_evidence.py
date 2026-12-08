@@ -137,7 +137,8 @@ def test_pinned_beacon_source_url_overrides_bind_to_upstream_commit_and_license_
         "source_commit": "c8d56ada361eb7cb4d1eae1fe7b0e2fe69f36558",
         "upstream_license_path": "LICENSE",
         "vendored_license_path": "third_party/beacon-sessionreaders/LICENSE",
-        "vendored_license_sha256": "d662d451c78fd686b55990f591ffba5ff73c15f1bf11586e6960b68e1ff92a47",
+        "vendored_license_sha256": "083b5d7f980521a76359c5bf9892ae051e3b6c31838a86e197e20f7879100457",
+        "vendored_license_sha256_normalization": "CRLF-to-LF",
     }
     root = Path(__file__).resolve().parents[2]
     ledger = (root / "THIRD_PARTY.md").read_text(encoding="utf-8")
@@ -171,6 +172,36 @@ def test_pinned_beacon_source_url_override_fails_if_vendored_license_changes(tmp
             [{"package": package, "license_url": "Unknown", "license_expression": "MIT"}],
             repository_root=tmp_path,
         )
+
+
+def test_pinned_beacon_source_url_override_hash_is_stable_across_line_endings(
+    tmp_path, monkeypatch
+):
+    package = "github.com/asymptote-labs/agent-beacon/cli/beacon"
+    relative = EVIDENCE.PINNED_SOURCE_URL_OVERRIDES[package]["vendored_license_path"]
+    local_license = tmp_path / relative
+    local_license.parent.mkdir(parents=True)
+    license_lf = b"Copyright notice\nMIT terms\n"
+    expected_hash = hashlib.sha256(license_lf).hexdigest()
+    mapping = dict(EVIDENCE.PINNED_SOURCE_URL_OVERRIDES[package])
+    mapping["vendored_license_sha256"] = expected_hash
+    monkeypatch.setitem(EVIDENCE.PINNED_SOURCE_URL_OVERRIDES, package, mapping)
+    row = [{"package": package, "license_url": "Unknown", "license_expression": "MIT"}]
+
+    local_license.write_bytes(license_lf)
+    _, lf_overrides = EVIDENCE._apply_pinned_source_url_overrides(
+        row, repository_root=tmp_path
+    )
+    local_license.write_bytes(license_lf.replace(b"\n", b"\r\n"))
+    _, crlf_overrides = EVIDENCE._apply_pinned_source_url_overrides(
+        row, repository_root=tmp_path
+    )
+
+    assert lf_overrides == crlf_overrides
+    assert lf_overrides[0]["vendored_license_sha256"] == expected_hash
+    assert (
+        lf_overrides[0]["vendored_license_sha256_normalization"] == "CRLF-to-LF"
+    )
 
 
 def test_pinned_beacon_source_url_override_preserves_scanner_urls_and_other_packages():

@@ -41,19 +41,20 @@ MAX_LICENSE_BYTES = 64 * 1024 * 1024
 MAX_SINGLE_FILE_BYTES = 16 * 1024 * 1024
 SOURCE_COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
 BEACON_UPSTREAM_REPOSITORY = "https://github.com/Asymptote-Labs/agent-beacon"
+LICENSE_HASH_NORMALIZATION = "CRLF-to-LF"
 PINNED_SOURCE_URL_OVERRIDES = {
     "github.com/asymptote-labs/agent-beacon/cli/beacon": {
         "source_commit": "c8d56ada361eb7cb4d1eae1fe7b0e2fe69f36558",
         "upstream_license_path": "LICENSE",
         "vendored_license_path": "third_party/beacon-sessionreaders/LICENSE",
-        "vendored_license_sha256": "d662d451c78fd686b55990f591ffba5ff73c15f1bf11586e6960b68e1ff92a47",
+        "vendored_license_sha256": "083b5d7f980521a76359c5bf9892ae051e3b6c31838a86e197e20f7879100457",
         "license_expression": "MIT",
     },
     "github.com/asymptote-labs/agent-beacon/pkg/asymptoteobserve": {
         "source_commit": "5303224c63ddb73b7c2a125278f4233d807348d9",
         "upstream_license_path": "LICENSE",
         "vendored_license_path": "third_party/agent-beacon/pkg/asymptoteobserve/LICENSE",
-        "vendored_license_sha256": "d662d451c78fd686b55990f591ffba5ff73c15f1bf11586e6960b68e1ff92a47",
+        "vendored_license_sha256": "083b5d7f980521a76359c5bf9892ae051e3b6c31838a86e197e20f7879100457",
         "license_expression": "MIT",
     },
 }
@@ -190,7 +191,10 @@ def _apply_pinned_source_url_overrides(
                 raise LicenseEvidenceError("pinned vendored license path contains a symlink")
         if not resolved_license.is_file():
             raise LicenseEvidenceError("pinned vendored license is not a regular file")
-        actual_license_sha256 = _sha256_file(resolved_license)
+        # Git may check out this notice with CRLF on Windows and LF elsewhere.
+        # Normalize only line endings so the pin is stable without ignoring edits.
+        license_bytes = resolved_license.read_bytes().replace(b"\r\n", b"\n")
+        actual_license_sha256 = hashlib.sha256(license_bytes).hexdigest()
         if actual_license_sha256 != override["vendored_license_sha256"]:
             raise LicenseEvidenceError(
                 f"pinned vendored license hash changed for {row['package']}"
@@ -211,6 +215,7 @@ def _apply_pinned_source_url_overrides(
                 "upstream_license_path": override["upstream_license_path"],
                 "vendored_license_path": override["vendored_license_path"],
                 "vendored_license_sha256": actual_license_sha256,
+                "vendored_license_sha256_normalization": LICENSE_HASH_NORMALIZATION,
             }
         )
     return (
@@ -426,7 +431,7 @@ def build_license_evidence(
             "Threadforge CLI target. `report.csv` records the scanner's package, source URL, "
             "and license-expression classification; `licenses/` contains files returned by "
             "the scanner's save operation. Any pinned source URL overrides retain the scanner's "
-            "original value, upstream commit, and vendored license-file SHA-256 in `evidence.json`. "
+            "original value, upstream commit, and LF-normalized vendored license-file SHA-256 in `evidence.json`. "
             "They resolve attribution only and do not change license-review status.\n\n"
             f"Source commit: `{source_commit}`. Target: `{goos}/{goarch}`. "
             f"Scanner: `{TOOL_MODULE}@{TOOL_VERSION}`.\n\n"

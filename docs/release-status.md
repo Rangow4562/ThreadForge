@@ -1,5 +1,11 @@
 # Public release status
 
+## Security and cutover follow-up — December 9, 2026
+
+The latest PR tree is `7f1e9a861aa31dfe8feb401d2e71b14f900057d4`. Hosted test-gates run `48089530084`, attempt 2, passed on that exact SHA: 31 checks passed and six release/evidence jobs were skipped under pull-request policy. Attempt 1's three macOS jobs never started because hosted runners could not be acquired; attempt 2 reran and passed them. GitHub's PR review API still has no submitted approvals, and PR #25 remains `OPEN`/`BLOCKED`/`REVIEW_REQUIRED`; the collaborator API reports `Rangow1998` has write access now, but a fresh formal approval is still needed.
+
+GitHub currently reports 31 open Dependabot alerts on `main` (`7e421c70fc7676d31def7fd9404d56202140c484`): 30 affect `filelock` and one affects `minimatch`. PR #25 pins `filelock` 4.3.3 and browser-extension `minimatch` 11.0.10; the exact-head hosted dependency audit and local `uv audit`/both npm audits found no known vulnerable packages on the PR tree. These alerts remain on `main` until merge. The latest published release remains `v0.5.0` from November 5, 2026, with five assets versus the current 27-payload-plus-checksum candidate contract. No release, human license approval, or cutover authorization has occurred.
+
 ## Latest production-readiness check — December 8, 2026
 
 PR #25 is open at exact head `3ee39d3b0470658ab5291a8a5bf224c6acaee80a`. Hosted test-gates run `48081619622`, attempt 2, completed successfully on that SHA: 31 checks passed, including the required CI gate, all OS/Python suites, all-extras suites, dependency audits, workflow lint, Vector validation, OpenCode smoke, and Elasticsearch synthetic ingestion. Six release/evidence jobs were skipped by pull-request policy; no release candidate, browser candidate, Engineering image evidence, or license-review artifact was produced by this run. The first attempt's three macOS jobs were cancelled before execution because GitHub could not acquire hosted runners; attempt 2 reran those jobs and passed. PR review state remains `OPEN`/`BLOCKED`/`REVIEW_REQUIRED`, with zero submitted reviews in GitHub's PR review API. The collaborator API currently reports `Rangow1998` as write, but the read-only approval shown earlier is not a recorded qualifying review; a fresh formal approval is required.

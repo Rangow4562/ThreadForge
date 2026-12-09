@@ -366,6 +366,7 @@ export async function runCodexAgentPlanGateAttempt({
   let execCommandRequests = 0;
   let execCommandToolAvailable;
   let denialFeedbackObserved = false;
+  let executionApprovalUnavailable = false;
   let fixtureError;
   const providerShapes = [];
   const server = createServer((request, response) => {
@@ -391,6 +392,10 @@ export async function runCodexAgentPlanGateAttempt({
         const toolOutputs = input.filter((item) =>
           item?.type === 'custom_tool_call_output' || item?.type === 'function_call_output');
         const outputText = toolOutputs.flatMap((item) => collectOutputText(item.output)).join('\n');
+        if (toolOutputs.length === 1 && /CreateProcess/i.test(outputText) &&
+            /Rejected/i.test(outputText) && /approval request failed/i.test(outputText)) {
+          executionApprovalUnavailable = true;
+        }
         if (toolOutputs.length > 0 && providerShapes.length < 8) {
           const loweredOutput = outputText.toLowerCase();
           providerShapes.push({
@@ -408,6 +413,8 @@ export async function runCodexAgentPlanGateAttempt({
             sandbox_word_present: loweredOutput.includes('sandbox'),
             access_denied_present: /access.{0,24}denied|unauthorizedaccess/i.test(outputText),
             denied_word_present: loweredOutput.includes('denied') || loweredOutput.includes('withheld'),
+            create_process_failure_present: /CreateProcess/i.test(outputText),
+            approval_broker_failure_present: /Rejected/i.test(outputText) && /approval request failed/i.test(outputText),
             target_file_created: existsSync(targetPath),
           });
         }
@@ -417,8 +424,14 @@ export async function runCodexAgentPlanGateAttempt({
           ((/denied|withheld/i.test(outputText)) && /hook|pre.?tool.?use/i.test(outputText));
         if (toolOutputs.length > 0) {
           if (!denied) {
-            fixtureError = 'Codex did not return the Threadforge PreToolUse denial to the loopback provider';
-            sendResponse(response, body, { content: 'The task-plan gate denial was not observed.' });
+            if (!executionApprovalUnavailable) {
+              fixtureError = 'Codex did not return the Threadforge PreToolUse denial to the loopback provider';
+            }
+            sendResponse(response, body, {
+              content: executionApprovalUnavailable
+                ? 'The local execution approval broker failed before the hook outcome could be verified.'
+                : 'The task-plan gate denial was not observed.',
+            });
             return;
           }
           denialFeedbackObserved = true;
@@ -528,6 +541,18 @@ export async function runCodexAgentPlanGateAttempt({
       };
     }
     assert.equal(execCommandRequests, 1, 'Codex did not make exactly one synthetic exec_command request');
+    if (executionApprovalUnavailable) {
+      assert.equal(existsSync(targetPath), false, 'Codex created the target despite the process-launch failure');
+      return {
+        schema_version: 'threadforge.codex-cli-plan-gate-smoke.v1',
+        status: 'blocked', host_cli_version: hostVersion,
+        install_action: installResult, hook_event: 'PreToolUse', tool: 'exec_command',
+        tool_calls: execCommandRequests, target_tool_available: true,
+        denial_feedback_observed: false, denied_file_created: false,
+        blocked_reason: 'execution-approval-broker-unavailable',
+        provider: 'deterministic-loopback-fixture', real_model_invocations: 0,
+      };
+    }
     assert.equal(denialFeedbackObserved, true, 'Codex did not return the plan-gate denial to the provider');
     assert.equal(existsSync(targetPath), false, 'Codex created the file despite the plan-only denial');
     assert.match(run.stdout.toLowerCase(), /denied|withheld/,

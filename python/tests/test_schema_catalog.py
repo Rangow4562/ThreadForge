@@ -937,6 +937,23 @@ def test_codex_cli_plan_gate_smoke_schema_records_only_a_denied_shell_attempt():
     validator.validate(unsupported)
     with pytest.raises(ValidationError):
         validator.validate({**unsupported, "denial_feedback_observed": True})
+    blocked = {
+        **result,
+        "status": "blocked",
+        "denial_feedback_observed": False,
+        "blocked_reason": "execution-approval-broker-unavailable",
+    }
+    validator.validate(blocked)
+    for invalid in (
+        {**blocked, "denial_feedback_observed": True},
+        {**blocked, "denied_file_created": True},
+        {**blocked, "blocked_reason": "hook-denied"},
+        {**blocked, "unsupported_reason": "exec-command-not-exposed"},
+        {**result, "blocked_reason": "execution-approval-broker-unavailable"},
+        {**unsupported, "blocked_reason": "execution-approval-broker-unavailable"},
+    ):
+        with pytest.raises(ValidationError):
+            validator.validate(invalid)
 
 
 def test_copilot_cli_plan_gate_smoke_schema_records_all_four_denials_without_content():

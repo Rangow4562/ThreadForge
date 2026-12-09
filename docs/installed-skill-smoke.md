@@ -1,5 +1,9 @@
 # Installed skill, Qoder command, Command Code, and MCP dispatch smoke
 
+## Codex plan-gate refresh — December 9, 2026 (smoke v49)
+
+`npm.cmd run test:installed-skills` completed with exit code 0 on the Windows development host using Codex CLI `0.174.0` and zero real-model invocations. The Codex plan-gate subresult is `blocked` (`execution-approval-broker-unavailable`): the fixture exposed and requested one `exec_command`, but Codex returned `CreateProcess ... Rejected("approval request failed")` before a hook denial could be observed; the sentinel remained absent. This is not a verified Threadforge denial and does not establish a Codex regression. Earlier pinned-version denial evidence remains version-specific; current CLI `0.174.0` plan-gate enforcement is unverified pending a host environment where command execution can complete.
+
 ## Current installed-host rerun — November 25, 2026 (smoke v49)
 
 `npm.cmd run test:installed-skills` passed on the Windows development host after PR #16 merged. The hermetic smoke used isolated host homes, blocked package-manager launches, deterministic loopback provider fixtures, and reported `real_model_invocations=0`. The OpenCode-to-Antigravity procedure path captured two sanitized OpenCode lifecycle events, passed them through the production trace-backed proposal path, and retrieved the synthetic approved fixture through Antigravity project MCP. Copilot CLI's plan-gate subcheck remains `partial` because `apply_patch` and `str_replace_editor` were not exposed by the selected host run. This is selected-version integration evidence only: the procedure content/review is synthetic, it does not prove live-model adherence or task efficacy, and it does not close full harness parity or cutover acceptance.

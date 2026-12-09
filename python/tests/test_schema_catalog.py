@@ -2501,6 +2501,47 @@ def test_local_store_recovery_manifest_requires_hash_bound_non_activatable_artif
         })
 
 
+def test_local_store_recovery_v2_trace_is_explicit_optional_and_hash_bound():
+    schema = json.loads((SCHEMA_DIRECTORY / "local-store-recovery-v2.schema.json").read_text(encoding="utf-8"))
+    validator = validator_for(schema)(schema)
+    common = {
+        "schema_version": "threadforge.local-store-recovery.v2",
+        "id": "snapshot-2",
+        "created_at": "2026-12-09T00:00:00Z",
+        "store_file": "store.sqlite",
+        "store_user_version": 12,
+        "store_size_bytes": 100,
+        "store_sha256": "a" * 64,
+        "activation_allowed": False,
+        "trace_included": False,
+        "trace_size_bytes": 0,
+    }
+    validator.validate({**common, "kind": "snapshot"})
+    validator.validate({
+        **common,
+        "kind": "snapshot",
+        "trace_included": True,
+        "trace_file": "events.jsonl",
+        "trace_captured_at": "2026-12-09T00:00:01Z",
+        "trace_size_bytes": 0,
+        "trace_sha256": "e" * 64,
+    })
+    validator.validate({
+        **common,
+        "kind": "staged_restore",
+        "id": "restore-2",
+        "source_snapshot_id": "snapshot-2",
+        "source_snapshot_sha256": "b" * 64,
+        "reason": "Recover local store after disk repair",
+    })
+    with pytest.raises(ValidationError):
+        validator.validate({**common, "kind": "snapshot", "trace_file": "events.jsonl"})
+    with pytest.raises(ValidationError):
+        validator.validate({**common, "kind": "snapshot", "trace_included": True})
+    with pytest.raises(ValidationError):
+        validator.validate({**common, "kind": "snapshot", "trace_size_bytes": 1})
+
+
 def test_team_continuity_audit_v2_includes_scope_lifecycle_verification():
     schema = json.loads((SCHEMA_DIRECTORY / "team-continuity-audit-v2.schema.json").read_text(encoding="utf-8"))
     validator = validator_for(schema)(schema)

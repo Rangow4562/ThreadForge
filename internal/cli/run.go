@@ -4643,7 +4643,7 @@ Commands:
   team identity generate --private-key <path> --public-key <path>
   team trust validate --file <policy.json>
   team trust install --file <policy.json> --expected-sha256 <trusted-digest>
-  team recovery snapshot --id <safe-id> [--db <path>]
+  team recovery snapshot --id <safe-id> [--db <path>] [--include-traces]
   team recovery verify --id <safe-id> [--kind snapshot|restore]
   team recovery restore --snapshot-id <id> --restore-id <new-id> --confirm-restore-id <same-id> --reason <text>
   team recovery activate --restore-id <staged-id> --activation-id <new-id> --confirm-activation-id <same-id> --reason <text> [--identity-key <private-key.json>]

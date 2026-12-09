@@ -779,6 +779,18 @@ func TestTaskPlanGuardsDenyPlanOnlyAndOutOfScopeWritesWithoutGrantingPermission(
 		t.Fatalf("plan-only Codex shell command was not privately denied: code=%d stdout=%s stderr=%s",
 			code, codexPlanOnlyShellOutput, codexPlanOnlyShellError)
 	}
+	codexPlanOnlyBashInput := map[string]any{
+		"hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": projectRoot,
+		"tool_input": map[string]any{"command": "powershell.exe -NoProfile -Command Set-Content src/main.go private"},
+	}
+	code, codexPlanOnlyBashOutput, codexPlanOnlyBashError := runTaskPlanGuardTestHook(t, projectRoot,
+		"plan-gate-task", "plan-gate-project", "codex-cli", codexPlanOnlyBashInput)
+	if code != 0 || codexPlanOnlyBashError != "" ||
+		!strings.Contains(codexPlanOnlyBashOutput, "\"permissionDecision\": \"deny\"") ||
+		strings.Contains(codexPlanOnlyBashOutput, "src/main.go") || strings.Contains(codexPlanOnlyBashOutput, "private") {
+		t.Fatalf("plan-only Codex Bash command was not privately denied: code=%d stdout=%s stderr=%s",
+			code, codexPlanOnlyBashOutput, codexPlanOnlyBashError)
+	}
 	codexMalformedShellInput := map[string]any{
 		"hook_event_name": "PreToolUse", "tool_name": "exec_command", "cwd": projectRoot,
 		"tool_input": map[string]any{"cmd": " "},
@@ -876,6 +888,16 @@ func TestTaskPlanGuardsDenyPlanOnlyAndOutOfScopeWritesWithoutGrantingPermission(
 	if code != 0 || codexGovernedShellError != "" || strings.Contains(codexGovernedShellOutput, "permissionDecision") {
 		t.Fatalf("governed Codex shell command must return no opinion, not an allow: code=%d stdout=%s stderr=%s",
 			code, codexGovernedShellOutput, codexGovernedShellError)
+	}
+	codexGovernedBashInput := map[string]any{
+		"hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": projectRoot,
+		"tool_input": map[string]any{"command": "go test ./..."},
+	}
+	code, codexGovernedBashOutput, codexGovernedBashError := runTaskPlanGuardTestHook(t, projectRoot,
+		"plan-gate-task", "plan-gate-project", "codex-cli", codexGovernedBashInput)
+	if code != 0 || codexGovernedBashError != "" || strings.Contains(codexGovernedBashOutput, "permissionDecision") {
+		t.Fatalf("governed Codex Bash command must return no opinion, not an allow: code=%d stdout=%s stderr=%s",
+			code, codexGovernedBashOutput, codexGovernedBashError)
 	}
 	codexOutsideInput := map[string]any{
 		"hook_event_name": "PreToolUse", "tool_name": "apply_patch", "cwd": projectRoot,

@@ -4,9 +4,9 @@
 
 `npm.cmd run test:installed-skills` passed on the Windows development host with zero real-model invocations. The Copilot CLI `1.0.64` plan-gate v3 fixture listed an isolated project MCP server, explicitly exposed its synthetic `write_record` tool, observed the project `preToolUse` denial in the host result, and confirmed the server never created its sentinel. The same run observed denials for direct `create`, `edit`, and one shell operation. `apply_patch` and `str_replace_editor` were not exposed, so overall plan-gate status remains `partial`. This is one pinned CLI/configuration path with a deterministic local provider; it does not prove broad MCP compatibility, timeout enforcement, real-model adherence, task efficacy, or complete harness parity.
 
-## Codex plan-gate refresh — December 9, 2026 (smoke v49)
+## Codex plan-gate refresh — December 9, 2026 (smoke v51)
 
-`npm.cmd run test:installed-skills` completed with exit code 0 on the Windows development host using Codex CLI `0.174.0` and zero real-model invocations. The Codex plan-gate subresult is `blocked` (`host-process-launch-rejected-before-hook-result`): the fixture exposed and requested one `exec_command`, but Codex returned `CreateProcess ... Rejected("approval request failed")` before a hook denial could be observed; the sentinel remained absent. The message does not identify why process creation was rejected. This is not a verified Threadforge denial and does not establish a Codex regression. Earlier pinned-version denial evidence remains version-specific; current CLI `0.174.0` plan-gate enforcement is unverified.
+`npm.cmd run test:installed-skills` passed on the Windows development host using Codex CLI `0.174.0` and zero real-model invocations. The v2 plan-gate result records one `Bash` PreToolUse callback, Threadforge `deny`, host denial feedback, and no sentinel write. To isolate the hook from Codex's non-interactive approval broker, the smoke creates a temporary `CODEX_HOME/rules/default.rules` prefix rule for the single deterministic PowerShell probe; this is deleted with the disposable home and does not change user policy. The rule and fixture do not verify Codex's default command-approval behavior, other tools, ordinary trust discovery, real-model behavior, or task efficacy.
 
 ## Current installed-host rerun — November 25, 2026 (smoke v49)
 

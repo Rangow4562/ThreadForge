@@ -214,7 +214,7 @@ func runTaskPlanGuard(args []string, stdout, stderr io.Writer) int {
 		continuity.ValidateTaskPlan(*task.Plan) != nil || task.Plan.Scope == nil {
 		return writeTaskPlanGateResult(stdout, stderr, false, *host)
 	}
-	if *host == "codex-cli" && toolName == "exec_command" {
+	if *host == "codex-cli" && (toolName == "exec_command" || toolName == "Bash") {
 		if _, pathErr := taskPlanGateRepositoryPath(root, hookInput.CWD, "__threadforge_plan_gate_cwd_check__"); pathErr != nil {
 			return writeTaskPlanGateResult(stdout, stderr, false, *host)
 		}
@@ -409,7 +409,7 @@ func taskPlanGateToolIsSupported(host, toolName string) bool {
 		}
 		return false
 	case "codex-cli":
-		return toolName == "apply_patch" || toolName == "exec_command"
+		return toolName == "apply_patch" || toolName == "exec_command" || toolName == "Bash"
 	case "gemini-cli":
 		return toolName == "write_file" || toolName == "replace"
 	case "cursor":
@@ -436,7 +436,7 @@ func taskPlanGateToolTargetPaths(host, toolName string, raw json.RawMessage) ([]
 		return nil, false
 	}
 	if host == "codex-cli" {
-		if toolName == "exec_command" {
+		if toolName == "exec_command" || toolName == "Bash" {
 			command := input.Command
 			if command == "" {
 				command = input.Cmd

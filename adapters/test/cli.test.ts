@@ -1071,7 +1071,7 @@ test('adapter CLI installs only the explicit Codex deny-only task-plan gate with
     let config = JSON.parse(await readFile(configPath, 'utf8'));
     assert.deepEqual(config.hooks.PreToolUse[0], { matcher: 'Bash', hooks: [{ type: 'command', command: 'echo user-hook' }] });
     assert.deepEqual(config.hooks.PreToolUse[1], {
-      matcher: '^(apply_patch|exec_command)$', hooks: [{ type: 'command', command, timeout: 5 }],
+      matcher: '^(apply_patch|Bash|exec_command)$', hooks: [{ type: 'command', command, timeout: 5 }],
     });
     assert.equal(config.hooks.UserPromptSubmit[0].hooks[0].command, 'echo user-prompt');
     assert.equal(config.features.hooks, false);

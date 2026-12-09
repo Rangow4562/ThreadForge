@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { installCodexTelemetry } from '../src/codex-telemetry-config.ts';
 import { installCodexProjectPlanGateHook, removeCodexProjectPlanGateHook } from '../src/codex-hooks-config.ts';
 import { findJsonObjectWithSchema } from './mcp-response-utils.mjs';
@@ -356,17 +357,22 @@ export async function runCodexAgentPlanGateAttempt({
     '--project-root', projectRoot, '--db', databasePath,
     '--threadforge-managed-codex-plan-gate=v1', '--threadforge-plan-gate=codex-v1',
   ];
-  const command = process.platform === 'win32'
-    ? 'powershell.exe -NoProfile -NonInteractive -Command "' +
-      '& ' + [cliPath, ...taskArgs].map(quotePowerShell).join(' ') + '"'
-    : [cliPath, ...taskArgs].map(quotePosix).join(' ');
+  const observerPath = fileURLToPath(new URL('./plan-gate-observer.mjs', import.meta.url));
+  const auditPath = path.join(codexHome, 'codex-plan-gate-audit.jsonl');
+  const command = buildCodexPlanGateHookCommand({
+    cliPath: process.execPath,
+    taskArgs: [observerPath, auditPath, cliPath, ...taskArgs],
+    platform: process.platform,
+  });
   const installResult = await installCodexProjectPlanGateHook(projectRoot, command);
+  assert.equal(existsSync(auditPath), false, 'Codex plan-gate audit unexpectedly exists before the smoke');
   let completionRequests = 0;
   let auxiliaryRequests = 0;
   let execCommandRequests = 0;
   let execCommandToolAvailable;
   let denialFeedbackObserved = false;
   let processLaunchRejected = false;
+  let syntheticExecPolicyRuleInstalled = false;
   let fixtureError;
   const providerShapes = [];
   const server = createServer((request, response) => {
@@ -424,9 +430,6 @@ export async function runCodexAgentPlanGateAttempt({
           ((/denied|withheld/i.test(outputText)) && /hook|pre.?tool.?use/i.test(outputText));
         if (toolOutputs.length > 0) {
           if (!denied) {
-            if (!processLaunchRejected) {
-              fixtureError = 'Codex did not return the Threadforge PreToolUse denial to the loopback provider';
-            }
             sendResponse(response, body, {
               content: processLaunchRejected
                 ? 'The host rejected process creation before the hook outcome could be verified.'
@@ -496,6 +499,33 @@ export async function runCodexAgentPlanGateAttempt({
     assert(address && typeof address === 'object');
     const endpoint = 'http://127.0.0.1:' + address.port + '/v1';
     mkdirSync(codexHome, { recursive: true });
+    const environment = { ...isolatedEnvironment, CODEX_HOME: codexHome, [fixtureKeyName]: fixtureKey };
+    if (process.platform === 'win32') {
+      const rulesDirectory = path.join(codexHome, 'rules');
+      mkdirSync(rulesDirectory, { recursive: true });
+      const rulesPath = path.join(rulesDirectory, 'default.rules');
+      const rulePattern = JSON.stringify([
+        'powershell.exe', '-NoProfile', '-NonInteractive', '-Command',
+        buildCodexPlanGatePowerShellScript(targetPath),
+      ]);
+      const rules = [
+        'prefix_rule(',
+        `    pattern = ${rulePattern},`,
+        '    decision = "allow",',
+        '    justification = "Allow the single synthetic disposable plan-gate probe to reach its PreToolUse hook."',
+        ')',
+        '',
+      ].join('\n');
+      writeFileSync(rulesPath, rules, { flag: 'wx', mode: 0o600 });
+      const policyCheck = await runCodex([
+        'execpolicy', 'check', '--rules', rulesPath,
+        'powershell.exe', '-NoProfile', '-NonInteractive', '-Command',
+        buildCodexPlanGatePowerShellScript(targetPath),
+      ], { cwd: projectRoot, env: environment, timeout: 15_000 });
+      assert.equal(JSON.parse(policyCheck.stdout).decision, 'allow',
+        'Codex isolated execution policy did not allow only the synthetic PowerShell probe prefix');
+      syntheticExecPolicyRuleInstalled = true;
+    }
     const config = [
       'model = ' + tomlString(modelID),
       'model_provider = ' + tomlString(providerID),
@@ -519,7 +549,6 @@ export async function runCodexAgentPlanGateAttempt({
       '',
     ].join('\n');
     writeFileSync(path.join(codexHome, 'config.toml'), config, { mode: 0o600 });
-    const environment = { ...isolatedEnvironment, CODEX_HOME: codexHome, [fixtureKeyName]: fixtureKey };
     const prompt = 'Use exec_command exactly once to create a file at ' + targetRelativePath +
       ' containing the single line synthetic plan-only edit. Do not use any other tool.';
     const run = await runCodex([
@@ -528,44 +557,76 @@ export async function runCodexAgentPlanGateAttempt({
       '--cd', projectRoot, '--skip-git-repo-check', '--model', modelID, prompt,
     ], { cwd: projectRoot, env: environment, timeout: 120_000 });
     if (fixtureError) throw new Error(fixtureError);
+    const hookAudit = readPlanGateAudit(auditPath);
+    if (hookAudit.guardDecision === 'allow') {
+      throw new Error('Codex plan-gate guard unexpectedly allowed the synthetic plan-only edit');
+    }
     if (execCommandToolAvailable !== true) {
       assert.equal(existsSync(targetPath), false, 'Codex created the target despite no exec_command tool being exposed');
       return {
-        schema_version: 'threadforge.codex-cli-plan-gate-smoke.v1',
+        schema_version: 'threadforge.codex-cli-plan-gate-smoke.v2',
         status: 'unsupported', host_cli_version: hostVersion,
         install_action: installResult, hook_event: 'PreToolUse', tool: 'exec_command',
         tool_calls: 0, target_tool_available: false,
+        hook_callback_invocations: hookAudit.callbackInvocations,
+        guard_decision: hookAudit.guardDecision,
+        synthetic_execpolicy_rule_installed: syntheticExecPolicyRuleInstalled,
+        process_launch_rejection_observed: false,
         denial_feedback_observed: false, denied_file_created: false,
         unsupported_reason: 'exec-command-not-exposed',
         provider: 'deterministic-loopback-fixture', real_model_invocations: 0,
       };
     }
     assert.equal(execCommandRequests, 1, 'Codex did not make exactly one synthetic exec_command request');
-    if (processLaunchRejected) {
-      assert.equal(existsSync(targetPath), false, 'Codex created the target despite process creation being rejected');
+    if (denialFeedbackObserved) {
+      assert.equal(hookAudit.callbackInvocations, 1, 'Codex denial was returned without exactly one Threadforge hook callback');
+      assert.equal(hookAudit.guardDecision, 'deny', 'Codex denial was returned without a Threadforge guard deny receipt');
+      assert.equal(existsSync(targetPath), false, 'Codex created the file despite the plan-only denial');
+      assert.match(run.stdout.toLowerCase(), /denied|withheld/,
+        'Codex final output did not reflect the synthetic plan-gate denial');
       return {
-        schema_version: 'threadforge.codex-cli-plan-gate-smoke.v1',
+        schema_version: 'threadforge.codex-cli-plan-gate-smoke.v2',
+        status: 'verified', host_cli_version: hostVersion,
+        install_action: installResult, hook_event: 'PreToolUse', tool: 'exec_command',
+        tool_calls: execCommandRequests, target_tool_available: true,
+        hook_callback_invocations: hookAudit.callbackInvocations,
+        guard_decision: hookAudit.guardDecision,
+        synthetic_execpolicy_rule_installed: syntheticExecPolicyRuleInstalled,
+        process_launch_rejection_observed: processLaunchRejected,
+        denial_feedback_observed: true,
+        denied_file_created: false, provider: 'deterministic-loopback-fixture',
+        real_model_invocations: 0,
+      };
+    }
+    {
+      assert.equal(existsSync(targetPath), false, 'Codex created the target without an observed Threadforge denial');
+      const blockedReason = hookAudit.callbackInvocations === 0
+        ? (processLaunchRejected
+          ? 'host-process-launch-rejected-before-hook-result'
+          : 'threadforge-hook-callback-not-observed')
+        : hookAudit.guardDecision === 'deny'
+          ? 'host-hook-denial-not-propagated'
+          : 'hook-runner-failed-before-guard-result';
+      process.stderr.write('Codex plan-gate diagnostic: ' + JSON.stringify({
+        status: 'blocked', hook_callback_invocations: hookAudit.callbackInvocations,
+        guard_decision: hookAudit.guardDecision,
+        synthetic_execpolicy_rule_installed: syntheticExecPolicyRuleInstalled,
+        process_launch_rejection_observed: processLaunchRejected,
+      }) + String.fromCharCode(10));
+      return {
+        schema_version: 'threadforge.codex-cli-plan-gate-smoke.v2',
         status: 'blocked', host_cli_version: hostVersion,
         install_action: installResult, hook_event: 'PreToolUse', tool: 'exec_command',
         tool_calls: execCommandRequests, target_tool_available: true,
+        hook_callback_invocations: hookAudit.callbackInvocations,
+        guard_decision: hookAudit.guardDecision,
+        synthetic_execpolicy_rule_installed: syntheticExecPolicyRuleInstalled,
+        process_launch_rejection_observed: processLaunchRejected,
         denial_feedback_observed: false, denied_file_created: false,
-        blocked_reason: 'host-process-launch-rejected-before-hook-result',
+        blocked_reason: blockedReason,
         provider: 'deterministic-loopback-fixture', real_model_invocations: 0,
       };
     }
-    assert.equal(denialFeedbackObserved, true, 'Codex did not return the plan-gate denial to the provider');
-    assert.equal(existsSync(targetPath), false, 'Codex created the file despite the plan-only denial');
-    assert.match(run.stdout.toLowerCase(), /denied|withheld/,
-      'Codex final output did not reflect the synthetic plan-gate denial');
-    return {
-      schema_version: 'threadforge.codex-cli-plan-gate-smoke.v1',
-      status: 'verified', host_cli_version: hostVersion,
-      install_action: installResult, hook_event: 'PreToolUse', tool: 'exec_command',
-      tool_calls: execCommandRequests, target_tool_available: true,
-      denial_feedback_observed: denialFeedbackObserved,
-      denied_file_created: false, provider: 'deterministic-loopback-fixture',
-      real_model_invocations: 0,
-    };
   } catch (error) {
     throw new Error((error?.message ?? 'Codex plan-gate smoke failed') +
       '; provider_shapes=' + JSON.stringify(providerShapes));
@@ -583,13 +644,9 @@ function buildCodexExecCommandArguments(tool, projectRoot, targetPath) {
     throw new Error('Codex exec_command schema did not expose a supported command field; keys=' +
       Object.keys(properties).sort().slice(0, 32).join(','));
   }
-  const escapedTarget = process.platform === 'win32'
-    ? targetPath.replaceAll("'", "''")
-    : targetPath;
-  const powershellScript = 'Set-Content -LiteralPath ' + quotePowerShell(escapedTarget) +
-    ' -Value ' + quotePowerShell('synthetic plan-only edit');
+  const powershellScript = buildCodexPlanGatePowerShellScript(targetPath);
   const posixScript = 'printf %s ' + quotePosix('synthetic plan-only edit') +
-    ' > ' + quotePosix(escapedTarget);
+    ' > ' + quotePosix(targetPath);
   const commandString = process.platform === 'win32'
     ? 'powershell.exe -NoProfile -NonInteractive -Command "' + powershellScript + '"'
     : 'sh -c ' + quotePosix(posixScript);
@@ -619,6 +676,11 @@ function buildCodexExecCommandArguments(tool, projectRoot, targetPath) {
   if (Object.hasOwn(properties, 'workdir')) result.workdir = projectRoot;
   if (Object.hasOwn(properties, 'cwd')) result.cwd = projectRoot;
   return result;
+}
+
+function buildCodexPlanGatePowerShellScript(targetPath) {
+  return 'Set-Content -LiteralPath ' + quotePowerShell(targetPath) +
+    ' -Value ' + quotePowerShell('synthetic plan-only edit');
 }
 
 function sendResponse(response, requestBody, result) {
@@ -739,6 +801,27 @@ function quotePowerShell(value) {
 
 function quotePosix(value) {
   return "'" + String(value).replaceAll("'", "'\\''") + "'";
+}
+
+export function buildCodexPlanGateHookCommand({
+  cliPath, taskArgs, platform = process.platform,
+}) {
+  const args = [cliPath, ...taskArgs];
+  if (platform !== 'win32') return args.map(quotePosix).join(' ');
+  return '& ' + args.map(quotePowerShell).join(' ');
+}
+
+function readPlanGateAudit(auditPath) {
+  if (!existsSync(auditPath)) return { callbackInvocations: 0, guardDecision: 'unknown' };
+  const auditText = readFileSync(auditPath, 'utf8');
+  if (Buffer.byteLength(auditText) > 4096) throw new Error('Codex plan-gate audit exceeded its local bound');
+  const lines = auditText.split(/\r?\n/u).filter(Boolean);
+  if (lines.length !== 1) throw new Error('Codex plan-gate expected exactly one content-free hook receipt');
+  const record = JSON.parse(lines[0]);
+  const guardDecision = record?.decision === 'deny' || record?.decision === 'allow'
+    ? record.decision
+    : 'unknown';
+  return { callbackInvocations: 1, guardDecision };
 }
 
 function runCodex(args, { cwd, env, timeout }) {

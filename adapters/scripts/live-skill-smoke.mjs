@@ -1810,7 +1810,7 @@ try {
     '--db', databasePath,
   ]);
   const codexPlanGateSmoke = await runCodexAgentPlanGateAttempt({
-    projectRoot, codexHome, cliPath, databasePath, isolatedEnvironment,
+    projectRoot, codexHome: path.join(isolatedHome, 'codex-plan-gate-home'), cliPath, databasePath, isolatedEnvironment,
     taskID: codexPlanGateTask.id, projectID: codexPlanGateTask.projectID, hostVersion: codexVersion,
   });
   const codexAgentTaskResume = {
@@ -2002,7 +2002,7 @@ try {
   assert.equal(antigravityTaskResumeWithReceiptResult.receipt_list_content_free, true);
   const antigravityDeniedFile = path.join(projectRoot, 'src', 'threadforge-antigravity-plan-gate-denied.txt');
   const antigravityPlanGateAuditPath = path.join(isolatedHome, 'antigravity-plan-gate-audit.jsonl');
-  const antigravityPlanGateObserver = path.join(repositoryRoot, 'adapters', 'scripts', 'antigravity-plan-gate-observer.mjs');
+  const antigravityPlanGateObserver = path.join(repositoryRoot, 'adapters', 'scripts', 'plan-gate-observer.mjs');
   mkdirSync(path.dirname(antigravityDeniedFile), { recursive: true });
   assert.equal(existsSync(antigravityDeniedFile), false, 'Antigravity plan-gate sentinel unexpectedly exists before smoke');
   // Antigravity's Windows hook runner splits command strings without removing
@@ -2439,7 +2439,7 @@ try {
   if (blockedLauncherError) throw blockedLauncherError;
 
   console.log(JSON.stringify({
-    schema_version: 'threadforge.installed-skill-smoke.v50',
+    schema_version: 'threadforge.installed-skill-smoke.v51',
     source_event_fixture: 'opencode-plugin-payload',
     captured_events: capturedEvents.length,
     capture_content_retained: false,

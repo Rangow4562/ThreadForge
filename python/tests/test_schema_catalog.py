@@ -956,6 +956,89 @@ def test_codex_cli_plan_gate_smoke_schema_records_only_a_denied_shell_attempt():
             validator.validate(invalid)
 
 
+def test_codex_cli_plan_gate_smoke_v2_binds_host_result_to_content_free_hook_receipt():
+    schema = json.loads((SCHEMA_DIRECTORY / "codex-cli-plan-gate-smoke-v2.schema.json").read_text(encoding="utf-8"))
+    validator = validator_for(schema)(schema)
+    result = {
+        "schema_version": "threadforge.codex-cli-plan-gate-smoke.v2",
+        "status": "verified",
+        "host_cli_version": "codex-cli 0.174.0",
+        "install_action": "installed",
+        "hook_event": "PreToolUse",
+        "tool": "exec_command",
+        "tool_calls": 1,
+        "target_tool_available": True,
+        "hook_callback_invocations": 1,
+        "guard_decision": "deny",
+        "synthetic_execpolicy_rule_installed": True,
+        "process_launch_rejection_observed": False,
+        "denial_feedback_observed": True,
+        "denied_file_created": False,
+        "provider": "deterministic-loopback-fixture",
+        "real_model_invocations": 0,
+    }
+    validator.validate(result)
+    unsupported = {
+        **result,
+        "status": "unsupported",
+        "tool_calls": 0,
+        "target_tool_available": False,
+        "hook_callback_invocations": 0,
+        "guard_decision": "unknown",
+        "denial_feedback_observed": False,
+        "unsupported_reason": "exec-command-not-exposed",
+    }
+    validator.validate(unsupported)
+    blocked_cases = [
+        {
+            **result,
+            "status": "blocked",
+            "hook_callback_invocations": 0,
+            "guard_decision": "unknown",
+            "process_launch_rejection_observed": True,
+            "denial_feedback_observed": False,
+            "blocked_reason": "host-process-launch-rejected-before-hook-result",
+        },
+        {
+            **result,
+            "status": "blocked",
+            "hook_callback_invocations": 0,
+            "guard_decision": "unknown",
+            "process_launch_rejection_observed": False,
+            "denial_feedback_observed": False,
+            "blocked_reason": "threadforge-hook-callback-not-observed",
+        },
+        {
+            **result,
+            "status": "blocked",
+            "guard_decision": "unknown",
+            "denial_feedback_observed": False,
+            "blocked_reason": "hook-runner-failed-before-guard-result",
+        },
+        {
+            **result,
+            "status": "blocked",
+            "denial_feedback_observed": False,
+            "blocked_reason": "host-hook-denial-not-propagated",
+        },
+    ]
+    for blocked in blocked_cases:
+        validator.validate(blocked)
+    invalid_results = [
+        {**result, "denied_file_created": True},
+        {**result, "guard_decision": "unknown"},
+        {**result, "hook_callback_invocations": 0},
+        {**blocked_cases[0], "guard_decision": "deny"},
+        {**blocked_cases[2], "hook_callback_invocations": 0},
+        {**blocked_cases[3], "denial_feedback_observed": True},
+        {**unsupported, "blocked_reason": "threadforge-hook-callback-not-observed"},
+        {**result, "task_id": "private-task-id"},
+    ]
+    for invalid in invalid_results:
+        with pytest.raises(ValidationError):
+            validator.validate(invalid)
+
+
 def test_copilot_cli_plan_gate_smoke_schema_records_all_four_denials_without_content():
     schema = json.loads((SCHEMA_DIRECTORY / "copilot-cli-plan-gate-smoke-v1.schema.json").read_text(encoding="utf-8"))
     validator = validator_for(schema)(schema)

@@ -257,6 +257,35 @@ def test_aider_live_handoff_smoke_receipt_is_loopback_only_and_path_free():
             validator.validate(invalid)
 
 
+def test_aider_procedure_host_smoke_receipt_is_loopback_only_and_never_claims_efficacy():
+    schema = json.loads((SCHEMA_DIRECTORY / "aider-procedure-host-smoke-v1.schema.json").read_text(encoding="utf-8"))
+    validator = validator_for(schema)(schema)
+    result = {
+        "schema_version": "threadforge.aider-procedure-host-smoke.v1",
+        "status": "passed",
+        "aider_version": "aider 0.86.2",
+        "project_config_discovered": True,
+        "procedure_context_received_by_loopback_fixture": True,
+        "loopback_model_requests": 1,
+        "fixture_response_received": True,
+        "blocked_proxy_requests": 3,
+        "real_model_invocations": 0,
+        "source_artifact_unchanged": True,
+        "execution_authorized": False,
+        "task_efficacy_verified": False,
+    }
+    validator.validate(result)
+    for invalid in (
+        {**result, "execution_authorized": True},
+        {**result, "real_model_invocations": 1},
+        {**result, "task_efficacy_verified": True},
+        {**result, "blocked_proxy_requests": -1},
+        {**result, "private_project_path": "C:/Users/private/project"},
+    ):
+        with pytest.raises(ValidationError):
+            validator.validate(invalid)
+
+
 def test_qoder_project_command_result_schema_is_bounded_and_content_free():
     schema = json.loads((SCHEMA_DIRECTORY / "qoder-project-command-v1.schema.json").read_text(encoding="utf-8"))
     validator = validator_for(schema)(schema)

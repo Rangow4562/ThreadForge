@@ -2,6 +2,10 @@
 
 Migration is deliberately a review workflow, not an automatic cutover. It never imports credentials, never marks imported knowledge approved, and never mutates the source tree. It currently creates private local snapshots of normalized JSON records, then stages those records in SQLite with scope `local_pending_review`.
 
+## Current operational-root recheck — December 9, 2026
+
+On PR #25 head `ccc62f1c2ac625d20a7ad7808186240bd05478a4`, read-only inspection of the supplied `D:\Personal\Memory\mancode` and `D:\Personal\Memory\rrsi` roots found zero eligible files, records, or source bytes in either tree; both report the empty-set SHA-256 `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`. `migrate sources --root D:\Personal\Memory\mancode` found only the project root, with no workspaces, and `git show-ref --verify refs/mancode/team` confirmed the team ref is absent locally. No fetch, snapshot, or apply was run. These supplied code checkouts are not the authoritative operational roots; the owner-selected RRSI `rrsi.py --runs` path and Mancode team/workspace state remain required.
+
 ## Supplied operational-root recheck — December 8, 2026
 
 On PR head `3ee39d3b0470658ab5291a8a5bf224c6acaee80a`, read-only `go run ./cmd/threadforge migrate inspect` checks against `D:\Personal\Memory\mancode` and `D:\Personal\Memory\rrsi` returned zero scanned/ready/unsupported files, records, and source bytes, with the empty-set fingerprint `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` for each. `migrate sources --root D:\Personal\Memory\mancode` found only the project root and no workspace roots. These are code checkouts, not the authoritative Mancode project/team/workspace state or RRSI run history; no snapshot or apply was run. The operator-selected RRSI `rrsi.py --runs` directory has not been supplied, and Threadforge will not guess it. Populated authoritative roots and independent review are still required before migration reconciliation or cutover.

@@ -8,6 +8,8 @@
     "schema_version",
     "status",
     "aider_version",
+    "threadforge_export_verified",
+    "approval_is_synthetic",
     "project_config_discovered",
     "procedure_context_received_by_loopback_fixture",
     "loopback_model_requests",
@@ -22,6 +24,8 @@
     "schema_version": { "const": "threadforge.aider-procedure-host-smoke.v1" },
     "status": { "enum": ["passed", "failed"] },
     "aider_version": { "type": "string", "minLength": 1, "maxLength": 100 },
+    "threadforge_export_verified": { "type": "boolean" },
+    "approval_is_synthetic": { "type": "boolean" },
     "project_config_discovered": { "type": "boolean" },
     "procedure_context_received_by_loopback_fixture": { "type": "boolean" },
     "loopback_model_requests": { "type": "integer", "minimum": 0, "maximum": 10 },
@@ -44,6 +48,8 @@
       },
       "then": {
         "properties": {
+          "threadforge_export_verified": { "const": true },
+          "approval_is_synthetic": { "const": true },
           "project_config_discovered": { "const": true },
           "procedure_context_received_by_loopback_fixture": { "const": true },
           "loopback_model_requests": { "const": 1 },

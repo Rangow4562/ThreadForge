@@ -264,6 +264,8 @@ def test_aider_procedure_host_smoke_receipt_is_loopback_only_and_never_claims_ef
         "schema_version": "threadforge.aider-procedure-host-smoke.v1",
         "status": "passed",
         "aider_version": "aider 0.86.2",
+        "threadforge_export_verified": True,
+        "approval_is_synthetic": True,
         "project_config_discovered": True,
         "procedure_context_received_by_loopback_fixture": True,
         "loopback_model_requests": 1,
@@ -277,6 +279,8 @@ def test_aider_procedure_host_smoke_receipt_is_loopback_only_and_never_claims_ef
     validator.validate(result)
     for invalid in (
         {**result, "execution_authorized": True},
+        {**result, "threadforge_export_verified": False},
+        {**result, "approval_is_synthetic": False},
         {**result, "real_model_invocations": 1},
         {**result, "task_efficacy_verified": True},
         {**result, "blocked_proxy_requests": -1},

@@ -941,16 +941,16 @@ def test_codex_cli_plan_gate_smoke_schema_records_only_a_denied_shell_attempt():
         **result,
         "status": "blocked",
         "denial_feedback_observed": False,
-        "blocked_reason": "execution-approval-broker-unavailable",
+        "blocked_reason": "host-process-launch-rejected-before-hook-result",
     }
     validator.validate(blocked)
     for invalid in (
         {**blocked, "denial_feedback_observed": True},
         {**blocked, "denied_file_created": True},
-        {**blocked, "blocked_reason": "hook-denied"},
+        {**blocked, "blocked_reason": "approval-broker-unavailable"},
         {**blocked, "unsupported_reason": "exec-command-not-exposed"},
-        {**result, "blocked_reason": "execution-approval-broker-unavailable"},
-        {**unsupported, "blocked_reason": "execution-approval-broker-unavailable"},
+        {**result, "blocked_reason": "host-process-launch-rejected-before-hook-result"},
+        {**unsupported, "blocked_reason": "host-process-launch-rejected-before-hook-result"},
     ):
         with pytest.raises(ValidationError):
             validator.validate(invalid)

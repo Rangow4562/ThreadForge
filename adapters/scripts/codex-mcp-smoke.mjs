@@ -366,7 +366,7 @@ export async function runCodexAgentPlanGateAttempt({
   let execCommandRequests = 0;
   let execCommandToolAvailable;
   let denialFeedbackObserved = false;
-  let executionApprovalUnavailable = false;
+  let processLaunchRejected = false;
   let fixtureError;
   const providerShapes = [];
   const server = createServer((request, response) => {
@@ -394,7 +394,7 @@ export async function runCodexAgentPlanGateAttempt({
         const outputText = toolOutputs.flatMap((item) => collectOutputText(item.output)).join('\n');
         if (toolOutputs.length === 1 && /CreateProcess/i.test(outputText) &&
             /Rejected/i.test(outputText) && /approval request failed/i.test(outputText)) {
-          executionApprovalUnavailable = true;
+          processLaunchRejected = true;
         }
         if (toolOutputs.length > 0 && providerShapes.length < 8) {
           const loweredOutput = outputText.toLowerCase();
@@ -424,12 +424,12 @@ export async function runCodexAgentPlanGateAttempt({
           ((/denied|withheld/i.test(outputText)) && /hook|pre.?tool.?use/i.test(outputText));
         if (toolOutputs.length > 0) {
           if (!denied) {
-            if (!executionApprovalUnavailable) {
+            if (!processLaunchRejected) {
               fixtureError = 'Codex did not return the Threadforge PreToolUse denial to the loopback provider';
             }
             sendResponse(response, body, {
-              content: executionApprovalUnavailable
-                ? 'The local execution approval broker failed before the hook outcome could be verified.'
+              content: processLaunchRejected
+                ? 'The host rejected process creation before the hook outcome could be verified.'
                 : 'The task-plan gate denial was not observed.',
             });
             return;
@@ -541,15 +541,15 @@ export async function runCodexAgentPlanGateAttempt({
       };
     }
     assert.equal(execCommandRequests, 1, 'Codex did not make exactly one synthetic exec_command request');
-    if (executionApprovalUnavailable) {
-      assert.equal(existsSync(targetPath), false, 'Codex created the target despite the process-launch failure');
+    if (processLaunchRejected) {
+      assert.equal(existsSync(targetPath), false, 'Codex created the target despite process creation being rejected');
       return {
         schema_version: 'threadforge.codex-cli-plan-gate-smoke.v1',
         status: 'blocked', host_cli_version: hostVersion,
         install_action: installResult, hook_event: 'PreToolUse', tool: 'exec_command',
         tool_calls: execCommandRequests, target_tool_available: true,
         denial_feedback_observed: false, denied_file_created: false,
-        blocked_reason: 'execution-approval-broker-unavailable',
+        blocked_reason: 'host-process-launch-rejected-before-hook-result',
         provider: 'deterministic-loopback-fixture', real_model_invocations: 0,
       };
     }

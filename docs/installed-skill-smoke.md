@@ -2,7 +2,7 @@
 
 ## Codex plan-gate refresh — December 9, 2026 (smoke v49)
 
-`npm.cmd run test:installed-skills` completed with exit code 0 on the Windows development host using Codex CLI `0.174.0` and zero real-model invocations. The Codex plan-gate subresult is `blocked` (`execution-approval-broker-unavailable`): the fixture exposed and requested one `exec_command`, but Codex returned `CreateProcess ... Rejected("approval request failed")` before a hook denial could be observed; the sentinel remained absent. This is not a verified Threadforge denial and does not establish a Codex regression. Earlier pinned-version denial evidence remains version-specific; current CLI `0.174.0` plan-gate enforcement is unverified pending a host environment where command execution can complete.
+`npm.cmd run test:installed-skills` completed with exit code 0 on the Windows development host using Codex CLI `0.174.0` and zero real-model invocations. The Codex plan-gate subresult is `blocked` (`host-process-launch-rejected-before-hook-result`): the fixture exposed and requested one `exec_command`, but Codex returned `CreateProcess ... Rejected("approval request failed")` before a hook denial could be observed; the sentinel remained absent. The message does not identify why process creation was rejected. This is not a verified Threadforge denial and does not establish a Codex regression. Earlier pinned-version denial evidence remains version-specific; current CLI `0.174.0` plan-gate enforcement is unverified.
 
 ## Current installed-host rerun — November 25, 2026 (smoke v49)
 

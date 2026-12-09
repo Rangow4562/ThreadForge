@@ -17,7 +17,7 @@
     "denial_feedback_observed": { "type": "boolean" },
     "denied_file_created": { "const": false },
     "unsupported_reason": { "const": "exec-command-not-exposed" },
-    "blocked_reason": { "const": "execution-approval-broker-unavailable" },
+    "blocked_reason": { "const": "host-process-launch-rejected-before-hook-result" },
     "provider": { "const": "deterministic-loopback-fixture" },
     "real_model_invocations": { "const": 0 }
   },

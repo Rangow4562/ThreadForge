@@ -7412,14 +7412,28 @@ func TestMigrationSnapshotApplyIdempotencyReviewQueueAndRollback(t *testing.T) {
 
 type migrationProgressBarrierWriter struct{}
 
+const migrationCrashHelperExitCode = 86
+
 func (migrationProgressBarrierWriter) Write(data []byte) (int, error) {
 	if strings.Contains(string(data), "threadforge-migrate-progress staged=1 ") {
 		if _, err := fmt.Fprintln(os.Stdout, "MIGRATION_PROGRESS_READY"); err != nil {
 			return 0, err
 		}
-		select {}
+		os.Exit(migrationCrashHelperExitCode)
 	}
 	return len(data), nil
+}
+
+func waitForMigrationCrashHelperExit(t *testing.T, command *exec.Cmd) {
+	t.Helper()
+	if err := command.Wait(); err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) && exitErr.ExitCode() == migrationCrashHelperExitCode {
+			return
+		}
+		t.Fatalf("migration crash helper exited unexpectedly: %v", err)
+	}
+	t.Fatalf("migration crash helper exited normally; want exit code %d", migrationCrashHelperExitCode)
 }
 
 func TestMigrateApplyCLICrashChild(t *testing.T) {
@@ -7434,7 +7448,7 @@ func TestMigrateApplyCLICrashChild(t *testing.T) {
 	os.Exit(code)
 }
 
-func TestMigrateApplyProcessKillRollsBackThroughCLI(t *testing.T) {
+func TestMigrateApplyProcessExitRollsBackThroughCLI(t *testing.T) {
 	dataRoot := t.TempDir()
 	t.Setenv("THREADFORGE_HOME", dataRoot)
 	sourceRoot := t.TempDir()
@@ -7521,13 +7535,7 @@ func TestMigrateApplyProcessKillRollsBackThroughCLI(t *testing.T) {
 		_ = command.Wait()
 		t.Fatalf("migration CLI did not reach its staged-row crash point; stderr=%s", childStderr.String())
 	}
-	if err := command.Process.Kill(); err != nil {
-		_ = command.Wait()
-		t.Fatalf("kill migration CLI during open transaction: %v", err)
-	}
-	if err := command.Wait(); err == nil {
-		t.Fatal("migration CLI was expected to terminate by process kill")
-	}
+	waitForMigrationCrashHelperExit(t, command)
 
 	database, err := store.Open(databasePath)
 	if err != nil {

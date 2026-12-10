@@ -208,6 +208,7 @@ let clineInstalledPluginTargetVerified = false;
 let hostHookCommandsResolvePackagedCLI = false;
 let hostHookCommandsExecutePackagedCLI = false;
 let hostHookModulesExecutePackagedJS = false;
+let openCodePackagedModuleVerified = false;
 try {
   const archive = spawnSync(process.execPath, [npmCli, 'pack', '--json', '--pack-destination', tempRoot], {
     cwd: packageRoot,
@@ -291,6 +292,41 @@ try {
     assert.equal(path.resolve(entry.scriptPath), path.resolve(packagedCliPath), `${moduleFile} did not resolve the installed package bin`);
     assert.deepEqual(entry.nodeArguments, [], `${moduleFile} retained source-only Node arguments`);
   }
+
+  const openCodeProject = path.join(installRoot, 'opencode-project');
+  mkdirSync(openCodeProject);
+  const openCodeInstall = spawnSync(process.execPath, [
+    packagedCliPath, 'opencode', 'install', '--project-root', openCodeProject,
+    '--module', `${manifest.name}/opencode-plugin`,
+  ], { cwd: openCodeProject, encoding: 'utf8', timeout: 15_000, maxBuffer: 1 << 20 });
+  assert.equal(openCodeInstall.status, 0,
+    `installed CLI could not install the OpenCode package module: ${(openCodeInstall.stderr || openCodeInstall.stdout).trim().slice(0, 1000)}`);
+  const openCodeV1Path = path.join(openCodeProject, '.opencode', 'plugins', 'threadforge.ts');
+  const openCodeV2Path = path.join(openCodeProject, '.opencode', 'plugins', 'threadforge-v2', 'index.ts');
+  const openCodeV1Source = readFileSync(openCodeV1Path, 'utf8');
+  const openCodeV2Source = readFileSync(openCodeV2Path, 'utf8');
+  assert.match(openCodeV1Source, /@threadforge\/adapter-contracts\/opencode-plugin/);
+  assert.match(openCodeV2Source, /@threadforge\/adapter-contracts\/opencode-plugin/);
+  assert.doesNotMatch(openCodeV1Source, /memory:/, 'OpenCode package installation enabled memory injection by default');
+  assert.doesNotMatch(openCodeV2Source, /memory:/, 'OpenCode V2 package installation enabled memory injection by default');
+  assert.equal(existsSync(path.join(openCodeProject, 'opencode.json')), false,
+    'OpenCode plugin installation unexpectedly changed MCP or trust configuration');
+  const openCodeLoad = spawnSync(process.execPath, [
+    '--experimental-strip-types', '--input-type=module', '--eval',
+    `const v1 = await import(${JSON.stringify(pathToFileURL(openCodeV1Path).href)});` +
+      `const v2 = await import(${JSON.stringify(pathToFileURL(openCodeV2Path).href)});` +
+      `if (typeof v1.default?.server !== 'function' || typeof v2.default?.setup !== 'function') throw new Error('wrong OpenCode plugin shape');`,
+  ], { cwd: openCodeProject, encoding: 'utf8', timeout: 15_000, maxBuffer: 1 << 20 });
+  assert.equal(openCodeLoad.status, 0,
+    `installed OpenCode V1/V2 shims could not resolve the packaged module: ${(openCodeLoad.stderr || openCodeLoad.stdout).trim().slice(0, 1000)}`);
+  const openCodeUninstall = spawnSync(process.execPath, [packagedCliPath, 'opencode', 'uninstall', '--project-root', openCodeProject], {
+    cwd: openCodeProject, encoding: 'utf8', timeout: 15_000, maxBuffer: 1 << 20,
+  });
+  assert.equal(openCodeUninstall.status, 0,
+    `installed CLI could not remove OpenCode package shims: ${(openCodeUninstall.stderr || openCodeUninstall.stdout).trim().slice(0, 1000)}`);
+  assert.equal(existsSync(openCodeV1Path), false, 'OpenCode uninstall left the V1 packaged shim behind');
+  assert.equal(existsSync(openCodeV2Path), false, 'OpenCode uninstall left the V2 packaged shim behind');
+  openCodePackagedModuleVerified = true;
 
   const clineConfig = await import(pathToFileURL(path.join(installedRoot, 'dist', 'cline-plugin-config.js')).href);
   const clineProject = path.join(tempRoot, 'cline-project');
@@ -514,5 +550,6 @@ console.log(JSON.stringify({
   host_hook_commands_resolve_packaged_cli: hostHookCommandsResolvePackagedCLI,
   host_hook_commands_execute_packaged_cli: hostHookCommandsExecutePackagedCLI,
   host_hook_modules_execute_packaged_js: hostHookModulesExecutePackagedJS,
+  opencode_packaged_module_verified: openCodePackagedModuleVerified,
   importable_exports_verified: Object.keys(manifest.exports).length,
 }));

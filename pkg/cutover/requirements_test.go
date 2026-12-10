@@ -15,6 +15,94 @@ import (
 var documentedSourceRow = regexp.MustCompile("^\\|\\s*`([^`]+\\.mdx)`\\s*\\|")
 var documentedMancodeTargetRow = regexp.MustCompile("^\\|\\s*`(mancode/[^`]+)`\\s*\\|")
 
+func TestGoCrossBuildMatrixMatchesReleaseTargetsAndRequiredGate(t *testing.T) {
+	type target struct {
+		GOOS   string `yaml:"goos"`
+		GOARCH string `yaml:"goarch"`
+	}
+	type job struct {
+		Strategy struct {
+			Matrix struct {
+				Include []target `yaml:"include"`
+			} `yaml:"matrix"`
+		} `yaml:"strategy"`
+		Permissions map[string]string `yaml:"permissions"`
+		Env         map[string]string `yaml:"env"`
+		Needs       []string          `yaml:"needs"`
+		Steps       []struct {
+			Uses string            `yaml:"uses"`
+			Env  map[string]string `yaml:"env"`
+		} `yaml:"steps"`
+	}
+	var workflow struct {
+		Jobs map[string]job `yaml:"jobs"`
+	}
+	data := readRepositoryDocument(t, filepath.Join("..", "..", ".github", "workflows", "threadforge-tests.yml"))
+	if err := yaml.Unmarshal(data, &workflow); err != nil {
+		t.Fatalf("parse threadforge-tests.yml: %v", err)
+	}
+
+	releaseTargets := workflow.Jobs["release-candidate"].Strategy.Matrix.Include
+	crossBuild := workflow.Jobs["go-cross-build"]
+	if len(releaseTargets) == 0 || len(crossBuild.Strategy.Matrix.Include) == 0 {
+		t.Fatal("release-candidate and go-cross-build target matrices must both be explicit")
+	}
+	targetSet := func(name string, targets []target) map[string]struct{} {
+		t.Helper()
+		result := make(map[string]struct{}, len(targets))
+		for _, item := range targets {
+			key := item.GOOS + "/" + item.GOARCH
+			if item.GOOS == "" || item.GOARCH == "" {
+				t.Errorf("%s contains an incomplete target: %#v", name, item)
+			}
+			if _, exists := result[key]; exists {
+				t.Errorf("%s contains duplicate target %q", name, key)
+			}
+			result[key] = struct{}{}
+		}
+		return result
+	}
+	releaseSet := targetSet("release-candidate", releaseTargets)
+	crossSet := targetSet("go-cross-build", crossBuild.Strategy.Matrix.Include)
+	if len(releaseSet) != len(crossSet) {
+		t.Errorf("cross-build targets %v do not match release targets %v", crossSet, releaseSet)
+	}
+	for key := range releaseSet {
+		if _, ok := crossSet[key]; !ok {
+			t.Errorf("release target %q is missing from the required cross-build matrix", key)
+		}
+	}
+	for key := range crossSet {
+		if _, ok := releaseSet[key]; !ok {
+			t.Errorf("cross-build target %q is not a release target", key)
+		}
+	}
+	if crossBuild.Env["CGO_ENABLED"] != "0" {
+		t.Errorf("cross-build must set CGO_ENABLED=0, got %q", crossBuild.Env["CGO_ENABLED"])
+	}
+	if crossBuild.Permissions["contents"] != "read" || crossBuild.Permissions["id-token"] != "" || crossBuild.Permissions["attestations"] != "" {
+		t.Errorf("cross-build must have read-only source permission and no attestation permissions: %#v", crossBuild.Permissions)
+	}
+	for _, step := range crossBuild.Steps {
+		if strings.Contains(step.Uses, "actions/upload-artifact") || strings.Contains(step.Uses, "actions/attest") {
+			t.Errorf("build-only cross-build must not upload or attest artifacts: %q", step.Uses)
+		}
+	}
+	gate := workflow.Jobs["required-ci"]
+	if !contains(gate.Needs, "go-cross-build") {
+		t.Error("required-ci does not wait for go-cross-build")
+	}
+	gateChecksCrossBuild := false
+	for _, step := range gate.Steps {
+		if step.Env["GO_CROSS_BUILD_RESULT"] == "${{ needs.go-cross-build.result }}" {
+			gateChecksCrossBuild = true
+		}
+	}
+	if !gateChecksCrossBuild {
+		t.Error("required-ci does not inspect go-cross-build result")
+	}
+}
+
 var parityRowRequirements = map[string][]string{
 	"Beacon Elastic forwarding":                   {"beacon.forwarding.elasticsearch"},
 	"Beacon Datadog forwarding":                   {"beacon.forwarding.datadog"},

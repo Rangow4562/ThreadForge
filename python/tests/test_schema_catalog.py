@@ -5675,6 +5675,86 @@ def test_cutover_v8_requires_role_scoped_signed_approvals():
         validator_for(result_schema)(result_schema, registry=result_registry).validate(result)
 
 
+def test_integrated_project_memory_bootstrap_contracts_include_cline_and_surface_fallbacks():
+    documents = {path.name: json.loads(path.read_text(encoding="utf-8")) for path in SCHEMA_PATHS}
+    registry = Registry().with_resources([
+        (document.get("$id", path.as_uri()), Resource.from_contents(document))
+        for path, document in ((path, documents[path.name]) for path in SCHEMA_PATHS)
+    ])
+    root_digest = "a" * 64
+    limitations = [
+        "Plan does not inspect existing host files.",
+        "Instruction and MCP managers apply independently.",
+        "Host retrieval is not verified.",
+        "Fallback hosts need manual MCP or portable-skill setup.",
+    ]
+    plan = {
+        "schema_version": "threadforge.project-memory-bootstrap-plan.v1",
+        "action": "plan", "status": "planned",
+        "hosts": [
+            {"host": "qoder", "instruction_path": "AGENTS.md", "instruction_result": "planned", "mcp_path": ".mcp.json", "mcp_result": "planned"},
+            {"host": "deepseek-harness", "instruction_path": "AGENTS.md", "instruction_result": "planned", "mcp_path": None, "mcp_result": "manual_mcp_or_portable_skill_fallback"},
+            {"host": "cline", "instruction_path": ".cline/rules/threadforge-memory.md", "instruction_result": "planned", "mcp_path": None, "mcp_result": "manual_mcp_or_portable_skill_fallback"},
+        ],
+        "instruction_bootstrap": {
+            "schema_version": "threadforge.project-instructions-plan.v1", "status": "planned",
+            "project_root_sha256": root_digest,
+            "targets": [{"hosts": ["qoder", "deepseek-harness", "cline"], "path": "AGENTS.md", "action": "append_or_match"}],
+            "mutates_files": False, "host_trust_changed": False, "permissions_changed": False,
+            "execution_authorized": False, "limitations": ["Plan is read-only.", "Host behavior is not verified.", "Guidance is advisory only."],
+        },
+        "project_mcp_bootstrap": {
+            "schema_version": "threadforge.project-bootstrap-plan.v1", "status": "planned",
+            "project_root_sha256": root_digest,
+            "hosts": [{"host": "qoder", "config_path": ".mcp.json", "action": "install_or_match"}],
+            "mutates_files": False, "configuration_preflight": "not_read", "host_trust_changed": False,
+            "permissions_changed": False, "telemetry_enabled": False,
+            "limitations": ["Plan does not inspect host files.", "Conflicts fail closed.", "Review paths before committing."],
+        },
+        "manual_mcp_or_portable_skill_fallback_hosts": ["deepseek-harness", "cline"],
+        "mutates_files": False, "atomic": False, "partial_changes_possible": False,
+        "host_discovery_verified": False, "retrieval_verified": False, "context_retrieved": False,
+        "automatic_context_injection_enabled": False, "host_trust_changed": False,
+        "permissions_changed": False, "telemetry_enabled": False, "guidance_only": True,
+        "execution_authorized": False, "limitations": limitations,
+    }
+    plan_schema = documents["project-memory-bootstrap-plan-v1.schema.json"]
+    validator_for(plan_schema)(plan_schema, registry=registry).validate(plan)
+
+    result = {
+        "schema_version": "threadforge.project-memory-bootstrap-result.v1",
+        "action": "install", "status": "complete",
+        "hosts": [
+            {"host": "qoder", "instruction_path": "AGENTS.md", "instruction_result": "installed", "mcp_path": ".mcp.json", "mcp_result": "installed"},
+            {"host": "deepseek-harness", "instruction_path": "AGENTS.md", "instruction_result": "installed", "mcp_path": None, "mcp_result": "manual_mcp_or_portable_skill_fallback"},
+            {"host": "cline", "instruction_path": ".cline/rules/threadforge-memory.md", "instruction_result": "installed", "mcp_path": None, "mcp_result": "manual_mcp_or_portable_skill_fallback"},
+        ],
+        "instruction_bootstrap": {
+            "schema_version": "threadforge.project-instructions-result.v1", "action": "install", "status": "complete",
+            "targets": [{"hosts": ["qoder", "deepseek-harness", "cline"], "path": "AGENTS.md", "result": "installed"}],
+            "atomic": False, "partial_changes_possible": False, "host_trust_changed": False,
+            "permissions_changed": False, "guidance_only": True, "execution_authorized": False,
+        },
+        "project_mcp_bootstrap": {
+            "schema_version": "threadforge.project-bootstrap-result.v1", "action": "install", "status": "complete",
+            "hosts": [{"host": "qoder", "config_path": ".mcp.json", "result": "installed"}],
+            "atomic": False, "partial_changes_possible": False, "host_trust_changed": False,
+            "permissions_changed": False, "telemetry_enabled": False, "guidance_only": True,
+            "execution_authorized": False,
+        },
+        "manual_mcp_or_portable_skill_fallback_hosts": ["deepseek-harness", "cline"],
+        "mutates_files": True, "atomic": False, "partial_changes_possible": False,
+        "host_discovery_verified": False, "retrieval_verified": False, "context_retrieved": False,
+        "automatic_context_injection_enabled": False, "host_trust_changed": False,
+        "permissions_changed": False, "telemetry_enabled": False, "guidance_only": True,
+        "execution_authorized": False, "limitations": limitations,
+    }
+    result_schema = documents["project-memory-bootstrap-result-v1.schema.json"]
+    validator_for(result_schema)(result_schema, registry=registry).validate(result)
+    with pytest.raises(ValidationError):
+        validator_for(result_schema)(result_schema, registry=registry).validate({**result, "automatic_context_injection_enabled": True})
+
+
 def test_cutover_v9_binds_repository_and_governance_artifact():
     v9_schema = json.loads((SCHEMA_DIRECTORY / "cutover-evidence-v9.schema.json").read_text(encoding="utf-8"))
     v3_schema = json.loads((SCHEMA_DIRECTORY / "cutover-evidence-v3.schema.json").read_text(encoding="utf-8"))

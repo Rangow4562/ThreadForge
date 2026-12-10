@@ -49,6 +49,41 @@ test('adapter CLI installs, updates, and removes Claude hooks', async () => {
   }
 });
 
+test('adapter CLI configures and removes the integrated project-memory bootstrap', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'threadforge-project-memory-cli-'));
+  try {
+    const result = await invoke([
+      'bootstrap', 'memory', 'install', '--project-root', root, '--hosts', 'qoder',
+      '--command', 'threadforge-adapter', '--arg', 'mcp', '--arg', 'serve',
+      '--arg', '--project-root', '--arg', root,
+    ]);
+    assert.equal(result.code, 0, result.stderr);
+    const installed = JSON.parse(result.stdout) as {
+      schema_version: string;
+      status: string;
+      hosts: Array<{ host: string; instruction_result: string; mcp_result: string }>;
+      execution_authorized: boolean;
+    };
+    assert.equal(installed.schema_version, 'threadforge.project-memory-bootstrap-result.v1');
+    assert.equal(installed.status, 'complete');
+    assert.equal(installed.hosts[0]?.host, 'qoder');
+    assert.equal(installed.hosts[0]?.instruction_result, 'installed');
+    assert.equal(installed.hosts[0]?.mcp_result, 'installed');
+    assert.equal(installed.execution_authorized, false);
+
+    const removed = await invoke(['bootstrap', 'memory', 'uninstall', '--project-root', root, '--hosts', 'qoder']);
+    assert.equal(removed.code, 0, removed.stderr);
+    assert.equal(JSON.parse(removed.stdout).status, 'complete');
+    assert.equal(await readFile(path.join(root, 'AGENTS.md'), 'utf8').catch(() => ''), '');
+    const afterRemove = JSON.parse(await readFile(path.join(root, '.mcp.json'), 'utf8')) as {
+      mcpServers?: Record<string, unknown>;
+    };
+    assert.equal(afterRemove.mcpServers?.threadforge, undefined);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test('adapter CLI manages Claude approved-memory injection without disturbing other hook owners', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'threadforge-claude-memory-cli-'));
   try {

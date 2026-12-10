@@ -137,6 +137,11 @@ import {
 } from './mcp-config.ts';
 import { parseProjectBootstrapHosts, runProjectBootstrapMcp } from './project-bootstrap.ts';
 import {
+  parseProjectMemoryBootstrapHosts,
+  projectMemoryBootstrapMcpHosts,
+  runProjectMemoryBootstrap,
+} from './project-memory-bootstrap.ts';
+import {
   parseProjectInstructionHosts,
   runGooseProcedureBootstrap,
   runProjectInstructionBootstrap,
@@ -184,12 +189,12 @@ export async function runAdapterCLI(args: string[], stdout: NodeJS.WritableStrea
   let projectSkillSubsystem: 'skills' | undefined;
   let aiderAutoReadSubsystem = false;
   let qoderCommandSubsystem: 'commands' | undefined;
-  let bootstrapSubsystem: 'mcp' | 'instructions' | undefined;
+  let bootstrapSubsystem: 'mcp' | 'instructions' | 'memory' | undefined;
   if (!family || !action) {
     stderr.write(`${usage()}\n`);
     return 2;
   }
-  if (family === 'bootstrap' && (action === 'mcp' || action === 'instructions')) {
+  if (family === 'bootstrap' && (action === 'mcp' || action === 'instructions' || action === 'memory')) {
     bootstrapSubsystem = action;
     action = rest[0];
     rest = rest.slice(1);
@@ -870,6 +875,30 @@ export async function runAdapterCLI(args: string[], stdout: NodeJS.WritableStrea
       }
       rejectUnexpected(options, ['project-root', 'hosts']);
       const result = await runProjectInstructionBootstrap(action, projectRoot, hosts);
+      stdout.write(`${JSON.stringify(result)}\n`);
+      return result.status === 'partial' ? 1 : 0;
+    }
+    if (family === 'bootstrap' && bootstrapSubsystem === 'memory') {
+      const hosts = parseProjectMemoryBootstrapHosts(required(options, 'hosts'));
+      const mcpHosts = projectMemoryBootstrapMcpHosts(hosts);
+      if (action === 'uninstall') {
+        rejectUnexpected(options, ['project-root', 'hosts']);
+        const result = await runProjectMemoryBootstrap('uninstall', projectRoot, hosts);
+        stdout.write(`${JSON.stringify(result)}\n`);
+        return result.status === 'partial' ? 1 : 0;
+      }
+      if (action !== 'plan' && action !== 'install' && action !== 'update') {
+        throw new Error('bootstrap memory action must be plan, install, update, or uninstall');
+      }
+      rejectUnexpected(options, ['project-root', 'hosts', 'command'], ['arg']);
+      if (mcpHosts.length === 0 && (options.values.has('command') || options.repeated.has('arg'))) {
+        throw new Error('--command and --arg require at least one host with managed project MCP configuration');
+      }
+      const command = mcpHosts.length > 0 ? required(options, 'command') : undefined;
+      const mcpArgs = mcpHosts.length > 0
+        ? await buildManagedMcpArgs(projectRoot, options.repeated.get('arg') ?? [])
+        : undefined;
+      const result = await runProjectMemoryBootstrap(action, projectRoot, hosts, command, mcpArgs);
       stdout.write(`${JSON.stringify(result)}\n`);
       return result.status === 'partial' ? 1 : 0;
     }
@@ -2011,6 +2040,8 @@ function usage(): string {
     '  npm run adapter -- mcp uninstall --host <claude-code|command-code|github-copilot|qoder|zcode|kimi-code|cursor|antigravity|gemini-cli|qwen-code|opencode|codex-cli|chatgpt-desktop-codex|codex-ide> --project-root <absolute-path> [--name threadforge]',
     '  npm run adapter -- bootstrap mcp plan|install|update --project-root <absolute-path> --hosts <claude-code|command-code|github-copilot|qoder|zcode|kimi-code|cursor|antigravity|gemini-cli|qwen-code|codex-cli|chatgpt-desktop-codex|codex-ide|opencode,...> --command <executable> --arg mcp --arg serve --arg --project-root --arg <same-project-root>',
     '  npm run adapter -- bootstrap mcp uninstall --project-root <absolute-path> --hosts <comma-separated-supported-hosts>',
+    '  npm run adapter -- bootstrap memory plan|install|update --project-root <absolute-path> --hosts <supported-hosts> --command <executable> --arg mcp --arg serve --arg --project-root --arg <same-project-root>',
+    '  npm run adapter -- bootstrap memory uninstall --project-root <absolute-path> --hosts <comma-separated-supported-hosts>',
     '  npm run adapter -- bootstrap instructions plan|install|update|uninstall --project-root <absolute-path> --hosts <claude-code|command-code|cursor|antigravity|gemini-cli|codex-cli|chatgpt-desktop-codex|codex-ide|opencode|qwen-code|github-copilot|zcode|kimi-code|qoder|deepseek-harness|goose|cline,...>',
     '  npm run adapter -- cline skills install|uninstall --project-root <absolute-path> --skill-file <exported-SKILL.md> --sha256 <export-digest>',
     '  npm run adapter -- cline plugin install|update|uninstall|status [--scope user --cline-dir <absolute-path> | --scope project --project-root <absolute-path>]',

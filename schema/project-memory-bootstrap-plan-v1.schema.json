@@ -1,0 +1,69 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://threadforge.invalid/schema/project-memory-bootstrap-plan-v1.schema.json",
+  "title": "Threadforge Integrated Project Memory Bootstrap Plan v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "action", "status", "hosts", "instruction_bootstrap", "project_mcp_bootstrap", "manual_mcp_or_portable_skill_fallback_hosts", "mutates_files", "atomic", "partial_changes_possible", "host_discovery_verified", "retrieval_verified", "context_retrieved", "automatic_context_injection_enabled", "host_trust_changed", "permissions_changed", "telemetry_enabled", "guidance_only", "execution_authorized", "limitations"],
+  "properties": {
+    "schema_version": { "const": "threadforge.project-memory-bootstrap-plan.v1" },
+    "action": { "const": "plan" },
+    "status": { "const": "planned" },
+    "hosts": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 17,
+      "items": { "$ref": "#/$defs/hostResult" }
+    },
+    "instruction_bootstrap": { "$ref": "https://threadforge.invalid/schema/project-instructions-plan-v1.schema.json" },
+    "project_mcp_bootstrap": {
+      "oneOf": [
+        { "$ref": "https://threadforge.invalid/schema/project-bootstrap-plan-v1.schema.json" },
+        { "$ref": "#/$defs/notApplicable" }
+      ]
+    },
+    "manual_mcp_or_portable_skill_fallback_hosts": { "$ref": "#/$defs/fallbackHosts" },
+    "mutates_files": { "const": false },
+    "atomic": { "const": false },
+    "partial_changes_possible": { "const": false },
+    "host_discovery_verified": { "const": false },
+    "retrieval_verified": { "const": false },
+    "context_retrieved": { "const": false },
+    "automatic_context_injection_enabled": { "const": false },
+    "host_trust_changed": { "const": false },
+    "permissions_changed": { "const": false },
+    "telemetry_enabled": { "const": false },
+    "guidance_only": { "const": true },
+    "execution_authorized": { "const": false },
+    "limitations": { "type": "array", "minItems": 4, "maxItems": 8, "items": { "type": "string", "minLength": 1, "maxLength": 512 } }
+  },
+  "$defs": {
+    "hostResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["host", "instruction_path", "instruction_result", "mcp_path", "mcp_result"],
+      "properties": {
+        "host": { "$ref": "#/$defs/host" },
+        "instruction_path": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "instruction_result": { "const": "planned" },
+        "mcp_path": { "type": ["string", "null"], "maxLength": 128 },
+        "mcp_result": { "enum": ["planned", "manual_mcp_or_portable_skill_fallback"] }
+      }
+    },
+    "host": {
+      "enum": ["claude-code", "command-code", "cursor", "antigravity", "gemini-cli", "codex-cli", "chatgpt-desktop-codex", "codex-ide", "opencode", "qwen-code", "github-copilot", "zcode", "kimi-code", "qoder", "deepseek-harness", "goose", "cline"]
+    },
+    "fallbackHosts": {
+      "type": "array",
+      "uniqueItems": true,
+      "maxItems": 3,
+      "items": { "$ref": "#/$defs/host" }
+    },
+    "notApplicable": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "hosts"],
+      "properties": { "status": { "const": "not_applicable" }, "hosts": { "const": [] } }
+    }
+  }
+}

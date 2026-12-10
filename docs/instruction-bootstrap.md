@@ -2,6 +2,8 @@
 
 Threadforge can append one fixed, advisory-only project-continuity block to the instruction file selected for 17 explicitly named harness targets. Goose has its own `.goosehints` project file, Cline has a project rule file, and Command Code and Codex in ChatGPT desktop, Codex CLI, and the Codex IDE extension each have distinct host IDs that share one managed `AGENTS.md` target. This is a reversible text-file operation; it does not install host-native skills, slash commands, MCP, hooks, telemetry, host trust, permissions, procedures, or execution authorization.
 
+To configure this instruction block and a managed project-MCP entry in one explicit workflow, use [integrated project memory bootstrap](project-memory-bootstrap.md). The combined operation is not a cross-file transaction.
+
 Start with the non-mutating plan:
 
 ```powershell

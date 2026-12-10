@@ -4,7 +4,7 @@ Migration is deliberately a review workflow, not an automatic cutover. It never 
 
 ## Current operational-root recheck — December 9, 2026
 
-On PR #25 head `ccc62f1c2ac625d20a7ad7808186240bd05478a4`, read-only inspection of the supplied `D:\Personal\Memory\mancode` and `D:\Personal\Memory\rrsi` roots found zero eligible files, records, or source bytes in either tree; both report the empty-set SHA-256 `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`. `migrate sources --root D:\Personal\Memory\mancode` found only the project root, with no workspaces, and `git show-ref --verify refs/mancode/team` confirmed the team ref is absent locally. No fetch, snapshot, or apply was run. These supplied code checkouts are not the authoritative operational roots; the owner-selected RRSI `rrsi.py --runs` path and Mancode team/workspace state remain required.
+Using Threadforge code at PR #25 commit `be8e9f5f715872af032acbf776cb23170257712b`, read-only `migrate inspect --product mancode|rrsi --root <supplied-root>` calls at `2026-12-09T14:23:24Z` found zero eligible files, records, or source bytes in either `D:\Personal\Memory\mancode` or `D:\Personal\Memory\rrsi`; each reported the empty-set SHA-256 `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`. `migrate sources --root D:\Personal\Memory\mancode` found only the project root, with no workspaces. The same-day `git show-ref --verify refs/mancode/team` check documented below confirmed the team ref is absent locally. No fetch, snapshot, or apply was run. These supplied code checkouts are not the authoritative operational roots; the owner-selected RRSI `rrsi.py --runs` path and Mancode team/workspace state remain required.
 
 ## Actual-source migration rehearsal — December 9, 2026
 

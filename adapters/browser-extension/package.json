@@ -35,6 +35,7 @@
   },
   "overrides": {
     "@eslint/config-array": "0.23.5",
+    "css-what": "8.1.0",
     "minimatch": "11.0.10",
     "multimatch": "8.0.0"
   }

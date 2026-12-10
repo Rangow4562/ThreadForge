@@ -2,6 +2,10 @@
 
 This is a source-level inventory pinned to the local repositories as inspected on **September 25, 2026**. The four working trees were clean at capture. It records documented product surfaces and source/license boundaries; it is not evidence of live-host compatibility, benchmark reproduction, or full feature parity. The detailed acceptance state remains in [the parity ledger](feature-parity.md), and copied/adapted component provenance remains in [THIRD_PARTY.md](../THIRD_PARTY.md).
 
+## Source-backed migration lifecycle rerun — December 10, 2026
+
+On Threadforge PR #25 head `adebe941bc2e90e319d69fc8dddcc2189efd02d3`, the configured migration round-trip passed for the clean pinned Beacon (`c8d56ada361eb7cb4d1eae1fe7b0e2fe69f36558`) and AnyJev (`795a4970b47218b7c0686cd579d691fc2cf8df2f`) checkouts. Beacon reconciled one `.cursor/hooks.json` record (2,907 bytes); AnyJev reconciled 306 files (304 ready, 2 credential-path exclusions), 419 `local_pending_review` records, 24 populated formats, and 27,445,135 bytes. Both products passed format coverage, interruption recovery, backup verification, apply/idempotent reapply, readback, rollback, and unchanged-source checks in temporary state. No persistent store was changed and no cutover was authorized. Mancode/RRSI code checkouts still contain no eligible operational records; their authoritative operational roots remain unavailable.
+
 ## Pinned inputs and documented surfaces
 
 | Source | Local revision and license | Main documented product surface | Test and benchmark evidence present in source |

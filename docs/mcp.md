@@ -235,12 +235,13 @@ Both hook modules have local unit/loopback tests, but no Claude Code binary is l
 `@threadforge/adapter-contracts/antigravity-hook` maps the documented Antigravity hook payloads into metadata-only events. The corresponding config manager supports user-level `~/.gemini/config/hooks.json` (default) and project-level `.agents/hooks.json`. It installs only an owned `threadforge-endpoint` block and preserves unrelated top-level configuration and hook refs:
 
 ```powershell
-npm.cmd --prefix adapters run adapter -- antigravity install --command '<adapter-command> --threadforge-hook=antigravity'
-npm.cmd --prefix adapters run adapter -- antigravity install --scope project --project-root <absolute-project-path> --command '<adapter-command> --threadforge-hook=antigravity'
+npm.cmd --prefix adapters run adapter -- antigravity install
+npm.cmd --prefix adapters run adapter -- antigravity install --scope project --project-root <absolute-project-path>
+threadforge-adapter antigravity install --scope project --project-root <absolute-project-path>
 npm.cmd --prefix adapters run adapter -- antigravity uninstall [--scope user|project] [--project-root <absolute-project-path>]
 ```
 
-The observational manager appends event selectors to its configured hook commands; prompts, tool args/results, paths, diffs, and error text are omitted, and bounded digests are retained locally. No host decision is emitted. A separate opt-in `antigravity memory install|uninstall --scope project` manages a `PreInvocation` hook that injects approved project memory as a transient system message on invocation 0 only. Because that event has no prompt, retrieval is bounded project-wide context and requires exactly one workspace path; no transcript is read. Both hook paths remain unverified in a live Antigravity host. See [Antigravity CLI integration](antigravity-cli.md) for configuration, privacy, and verification limits.
+The observational manager derives its default hook command from the module running the installer: compiled JavaScript for the installed package, or the source TypeScript runner for checkout development. A custom `--command` may be provided but must include the ownership marker. The manager appends event selectors; prompts, tool args/results, paths, diffs, and error text are omitted, and bounded digests are retained locally. No host decision is emitted. A separate opt-in `antigravity memory install|uninstall --scope project` manages a `PreInvocation` hook that injects approved project memory as a transient system message on invocation 0 only. Because that event has no prompt, retrieval is bounded project-wide context and requires exactly one workspace path; no transcript is read. Both hook paths remain unverified in a live Antigravity host. See [Antigravity CLI integration](antigravity-cli.md) for configuration, privacy, and verification limits.
 
 ## Cursor observational hooks
 

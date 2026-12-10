@@ -1655,7 +1655,7 @@ export async function runAdapterCLI(args: string[], stdout: NodeJS.WritableStrea
       result = await installAntigravityHooks({
         scope: antigravityScope as AntigravityHookScope,
         ...(antigravityScope === 'project' ? { projectRoot } : {}),
-        command: required(options, 'command'),
+        ...(options.values.has('command') ? { command: required(options, 'command') } : {}),
       });
     } else if (family === 'antigravity' && action === 'uninstall') {
       rejectUnexpected(options, ['scope', 'project-root']);
@@ -1926,7 +1926,7 @@ function usage(): string {
     '  npm run adapter -- cursor uninstall --project-root <absolute-path>',
     '  npm run adapter -- codex install|update --project-root <absolute-path> --command <shell-command-with-marker>',
     '  npm run adapter -- codex uninstall --project-root <absolute-path>',
-    '  npm run adapter -- antigravity install|update [--scope user|project] [--project-root <absolute-path>] --command <shell-command-with-marker>',
+    '  npm run adapter -- antigravity install|update [--scope user|project] [--project-root <absolute-path>] [--command <custom-shell-command-with-marker>]',
     '  npm run adapter -- antigravity uninstall [--scope user|project] [--project-root <absolute-path>]',
     '  npm run adapter -- antigravity memory install|update --scope project --project-root <absolute-path> --command <threadforge-memory-hook-command-with-markers> [--task-id <id> [--session-id <id>] | --discover-active-task] [--max-task-entries 1-20]',
     '  npm run adapter -- antigravity memory uninstall --scope project --project-root <absolute-path>',

@@ -401,6 +401,40 @@ try {
       'Kiro', 'kiro', 'session.started');
     assert.equal(await kiroHooks.removeKiroHooks({ scope: 'project', projectRoot: kiroProject }), 'removed');
 
+    const antigravityProject = path.join(tempRoot, 'antigravity-project');
+    mkdirSync(antigravityProject);
+    const antigravityInstall = spawnSync(process.execPath, [
+      packagedCliPath, 'antigravity', 'install', '--scope', 'project', '--project-root', antigravityProject,
+    ], { encoding: 'utf8', timeout: 15_000, maxBuffer: 1 << 20 });
+    assert.equal(antigravityInstall.status, 0,
+      `installed CLI could not install default Antigravity hooks: ${(antigravityInstall.stderr || antigravityInstall.stdout).trim().slice(0, 1000)}`);
+    const antigravityConfigPath = path.join(antigravityProject, '.agents', 'hooks.json');
+    const antigravityConfig = JSON.parse(readFileSync(antigravityConfigPath, 'utf8'));
+    const antigravityHookCommands = collectCommands(antigravityConfig);
+    assert.equal(antigravityHookCommands.length, 4, 'installed Antigravity config does not contain exactly four observational hooks');
+    const antigravityHookModule = path.join(installedRoot, 'dist', 'antigravity-hook.js');
+    assert.ok(existsSync(antigravityHookModule), 'installed package is missing its compiled Antigravity hook');
+    for (const command of antigravityHookCommands) assertPackagedModuleCommand(command, 'Antigravity', antigravityHookModule);
+    const antigravityPostToolCommand = antigravityHookCommands.find((command) => command.includes('--hook-event=PostToolUse'));
+    assert.ok(antigravityPostToolCommand, 'installed Antigravity config has no PostToolUse command');
+    await verifyPackagedHookEvent(hookReceiver, antigravityPostToolCommand, {
+      conversationId: 'package-smoke-private-session',
+      workspacePaths: ['C:/private/package-smoke'],
+      prompt: 'package-smoke-private-prompt',
+      toolCall: {
+        id: 'package-smoke-antigravity-call',
+        name: 'view_file',
+        args: { path: 'C:/private/package-smoke/file.ts', token: 'package-smoke-antigravity-secret' },
+      },
+    }, 'Antigravity', 'antigravity_cli', 'file.read');
+    const antigravityUninstall = spawnSync(process.execPath, [
+      packagedCliPath, 'antigravity', 'uninstall', '--scope', 'project', '--project-root', antigravityProject,
+    ], { encoding: 'utf8', timeout: 15_000, maxBuffer: 1 << 20 });
+    assert.equal(antigravityUninstall.status, 0,
+      `installed CLI could not remove Antigravity hooks: ${(antigravityUninstall.stderr || antigravityUninstall.stdout).trim().slice(0, 1000)}`);
+    assert.equal(JSON.parse(readFileSync(antigravityConfigPath, 'utf8'))['threadforge-endpoint'], undefined,
+      'Antigravity uninstall retained the default Threadforge hook block');
+
     const museHooks = await import(pathToFileURL(path.join(installedRoot, 'dist', 'muse-hooks-config.js')).href);
     const museProject = path.join(tempRoot, 'muse-project');
     mkdirSync(museProject);
@@ -424,7 +458,9 @@ try {
       'installed packaged hook events retained a synthetic workspace path');
     assert.equal(JSON.stringify(hookReceiver.events).includes('package-smoke-private-prompt'), false,
       'installed Muse hook event retained synthetic prompt text');
-    assert.equal(hookReceiver.events.length, 6, 'expected one sanitized package event per generated host command');
+    assert.equal(JSON.stringify(hookReceiver.events).includes('package-smoke-antigravity-secret'), false,
+      'installed Antigravity hook event retained synthetic tool content');
+    assert.equal(hookReceiver.events.length, 7, 'expected one sanitized package event per generated host command');
     hostHookCommandsExecutePackagedCLI = true;
     hostHookModulesExecutePackagedJS = true;
   } finally {

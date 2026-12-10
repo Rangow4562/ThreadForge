@@ -1,5 +1,15 @@
 # Public release status
 
+## Current production-readiness recheck — December 10, 2026
+
+PR #25 is still open at exact head `8d0339af2c4a9e54350821ec1025789dc382d83e`. Hosted run `48511645834` attempt 2 completed successfully on that SHA: 35 jobs succeeded, six release/evidence jobs were skipped by pull-request policy, zero jobs failed, and `Required CI gate` passed. The skipped jobs did not build or attest release candidates, the Engineering image, browser-extension candidates, or human license-review evidence; green required CI is not release clearance.
+
+GitHub reports `OPEN` / `REVIEW_REQUIRED`, with no submitted review in the PR review API. The displayed approval from Rangow1998 is read-only and therefore does not satisfy the required approval from a reviewer with write access. Do not merge or bypass branch protection until that approval is recorded.
+
+The latest source-migration and legacy-suite evidence is recorded in [legacy-baseline.md](legacy-baseline.md): the populated Beacon and AnyJev checkouts were inspected and migrated in a reversible, verified test; supplied Mancode/RRSI code directories had no eligible operational records, so their live data could not be reconciled. The pinned Mancode Windows suite also has upstream environment/test failures documented there. No production cutover is authorized.
+
+Remaining production gates include the required write-access review; complete documented product/host parity and verified live-source migrations; independently sourced held-out efficacy, cost, and no-regression results; resolution of the procedure-only versus cross-clone task-state sharing boundary; human security, privacy, license, and public-name clearance; rollback rehearsal; and explicit signed cutover authorization. The dependency inventory still reports 478 missing collected license declarations and `release_clearance=false`. Raw traces and credentials must remain private. Until those gates pass, Threadforge is not production/cutover ready and legacy products must not be retired.
+
 ## PR #25 security audit fix — December 10, 2026
 
 At the start of this remediation, PR #25's remote head was `be8e9f5f715872af032acbf776cb23170257712b`. Hosted run `48321401639` attempt 1 had 26 successful jobs and four macOS jobs cancelled before acquiring runners. Rerunning only those jobs as attempt 2 acquired runners; 29 jobs succeeded, but `Required suites (macos-latest, Python 3.13)` failed at `npm audit --audit-level=low`. The newly reported moderate advisories were in the `web-ext → addons-linter → cheerio → cheerio-select → css-what` toolchain, where the lock resolved `css-what@6.2.2`; this was a real dependency-audit failure, not a test assertion failure. Pull-request policy skipped release/evidence artifact production.

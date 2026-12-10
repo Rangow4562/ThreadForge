@@ -2,7 +2,7 @@
 
 ## Current production-readiness recheck — December 10, 2026
 
-PR #25 is still open at exact head `8d0339af2c4a9e54350821ec1025789dc382d83e`. Hosted run `48511645834` attempt 2 completed successfully on that SHA: 35 jobs succeeded, six release/evidence jobs were skipped by pull-request policy, zero jobs failed, and `Required CI gate` passed. The skipped jobs did not build or attest release candidates, the Engineering image, browser-extension candidates, or human license-review evidence; green required CI is not release clearance.
+At the start of this recheck, PR #25 was at code head `8d0339af2c4a9e54350821ec1025789dc382d83e`. Hosted run `48511645834` attempt 2 completed successfully on that SHA: 35 jobs succeeded, six release/evidence jobs were skipped by pull-request policy, zero jobs failed, and `Required CI gate` passed. The readiness note was then pushed as `88ac7282243f6464b12b3d8626d9bfbca0ca9994`; at verification, its exact-head run `48519067184` attempt 1 was queued. The earlier green result is not a result for that newer head. Pull-request policy skips release-candidate, Engineering image, browser-extension candidate, and human license-review evidence jobs; green required CI is not release clearance.
 
 GitHub reports `OPEN` / `REVIEW_REQUIRED`, with no submitted review in the PR review API. The displayed approval from Rangow1998 is read-only and therefore does not satisfy the required approval from a reviewer with write access. Do not merge or bypass branch protection until that approval is recorded.
 

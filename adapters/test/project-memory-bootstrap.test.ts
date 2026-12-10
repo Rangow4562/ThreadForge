@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -63,7 +63,7 @@ test('integrated project-memory bootstrap preserves user content and removes onl
     };
     assert.deepEqual(configured.mcpServers.unrelated, { command: 'user-tool', args: ['serve'] });
     assert.equal(configured.mcpServers.threadforge.command, mcpCommand);
-    assert.deepEqual(configured.mcpServers.threadforge.args, [...mcpArgs(root), '--threadforge-managed-mcp=v1']);
+    assert.deepEqual(configured.mcpServers.threadforge.args, [...mcpArgs(await realpath(root)), '--threadforge-managed-mcp=v1']);
     assert.doesNotMatch(await readFile(mcpFile, 'utf8'), /autoApprove|trust(ed)?\s*[:=]\s*true/i);
 
     const removed = await runProjectMemoryBootstrap('uninstall', root, ['qoder']);

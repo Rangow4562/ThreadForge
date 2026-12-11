@@ -1,10 +1,11 @@
 import { constants, type Stats } from 'node:fs';
-import { lstat, mkdir, open, readFile, realpath, rename, unlink } from 'node:fs/promises';
+import { lstat, mkdir, open, realpath, rename, unlink } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { antigravityManagedMarker } from './antigravity-hook.ts';
+import { readBoundedRegularFileNoFollow } from './safe-file-read.ts';
 
 export type AntigravityHookScope = 'user' | 'project';
 export type AntigravityHookChange = 'installed' | 'updated' | 'unchanged' | 'removed' | 'absent';
@@ -312,8 +313,14 @@ async function readConfig(filePath: string): Promise<{ value: JsonObject; snapsh
     const stat = await lstat(filePath);
     if (!stat.isFile() || stat.isSymbolicLink()) throw new Error('Antigravity hooks config must be a regular file');
     if (stat.size > maxConfigBytes) throw new Error('Antigravity hooks config exceeds the local size limit');
-    const bytes = await readFile(filePath);
-    const content = new TextDecoder('utf-8', { fatal: true }).decode(bytes).replace(/^\uFEFF/, '');
+    const bounded = await readBoundedRegularFileNoFollow(
+      filePath,
+      maxConfigBytes,
+      'Antigravity hooks config',
+      'Antigravity hooks config exceeds the local size limit',
+    );
+    if (!bounded) return { value: {}, snapshot: { content: '' } };
+    const content = new TextDecoder('utf-8', { fatal: true }).decode(bounded.bytes).replace(/^\uFEFF/, '');
     const parsed: unknown = JSON.parse(content);
     if (!isRecord(parsed)) throw new Error('Antigravity hooks config root must be an object');
     return { value: parsed, snapshot: { content, identity: identityOf(stat) } };

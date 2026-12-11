@@ -152,6 +152,26 @@ test('DeepSeek history rejects remote intake and unsafe state locations', async 
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
+test('DeepSeek workspace filtering accepts normalized paths with trailing separators', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'threadforge-dsh-workspace-'));
+  try {
+    const workspace = path.join(root, 'project');
+    await mkdir(workspace, { recursive: true });
+    const sessionRecords = sessionText.trimEnd().split(/\r?\n/).map((line) => JSON.parse(line) as { data?: { cwd?: string } });
+    sessionRecords[0]!.data!.cwd = `${workspace}${path.sep}`;
+    const sessionTextWithWorkspace = `${sessionRecords.map((record) => JSON.stringify(record)).join('\n')}\n`;
+    const sessionsDir = await fixture(root, 'session.v3.jsonl', sessionTextWithWorkspace);
+    const result = await syncDeepSeekHistory({
+      sessionsDir,
+      statePath: path.join(root, 'state.json'),
+      workspace,
+      preview: true,
+    });
+    assert.equal(result.sessions, 1, JSON.stringify(result));
+    assert.equal(result.complete, true);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
 test('DeepSeek history watch performs an immediate sweep and stops through AbortSignal', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'threadforge-dsh-watch-'));
   try {

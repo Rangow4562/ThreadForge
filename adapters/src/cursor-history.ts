@@ -544,7 +544,21 @@ function normalizeRole(value: string): 'user' | 'assistant' | '' {
 }
 
 function cleanUserText(text: string): string {
-  return text.replace(/<user_query>\s*([\s\S]*?)\s*<\/user_query>/g, '$1').trim();
+  const openTag = '<user_query>';
+  const closeTag = '</user_query>';
+  const parts: string[] = [];
+  let cursor = 0;
+  while (cursor < text.length) {
+    const start = text.indexOf(openTag, cursor);
+    if (start < 0) break;
+    const contentStart = start + openTag.length;
+    const end = text.indexOf(closeTag, contentStart);
+    if (end < 0) break;
+    parts.push(text.slice(cursor, start), text.slice(contentStart, end).trim());
+    cursor = end + closeTag.length;
+  }
+  parts.push(text.slice(cursor));
+  return parts.join('').trim();
 }
 
 function contextFrom(...values: unknown[]): { used?: number; limit?: number } {

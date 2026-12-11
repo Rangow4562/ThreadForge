@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import { museManagedMarker, type MuseHookEvent } from './muse-hook.ts';
+import { readBoundedRegularFileNoFollow } from './safe-file-read.ts';
 
 export type MuseHookScope = 'user' | 'project';
 export type MuseHookChange = 'installed' | 'updated' | 'unchanged' | 'removed' | 'absent';
@@ -183,9 +184,14 @@ async function readConfig(file: string, scope: MuseHookScope): Promise<{ value: 
     const info = await lstat(file);
     if (!info.isFile() || info.isSymbolicLink()) throw new Error('Muse hook config must be a regular file and not a symbolic link');
     if (info.size > maxConfigBytes) throw new Error('Muse hook config exceeds the local size limit');
-    const bytes = await readFile(file);
-    if (bytes.byteLength > maxConfigBytes) throw new Error('Muse hook config exceeds the local size limit');
-    const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes).replace(/^\uFEFF/, '');
+    const bounded = await readBoundedRegularFileNoFollow(
+      file,
+      maxConfigBytes,
+      'Muse hook config',
+      'Muse hook config exceeds the local size limit',
+    );
+    if (!bounded) return { value: scope === 'user' ? { schema_version: 1 } : {}, snapshot: {} };
+    const text = new TextDecoder('utf-8', { fatal: true }).decode(bounded.bytes).replace(/^\uFEFF/, '');
     const value: unknown = JSON.parse(text);
     if (!isRecord(value)) throw new Error('Muse hook config root must be an object');
     if (scope === 'user' && value.schema_version !== 1) throw new Error('Muse settings must declare schema_version: 1; no changes were made');

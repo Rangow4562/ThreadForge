@@ -1,8 +1,9 @@
 import { constants } from 'node:fs';
-import { lstat, open, readFile, realpath, rename, unlink } from 'node:fs/promises';
+import { lstat, open, realpath, rename, unlink } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { managedMcpArgument } from './mcp-config.ts';
+import { readBoundedRegularFileNoFollow } from './safe-file-read.ts';
 
 type JsonObject = Record<string, unknown>;
 type ChangeResult = 'installed' | 'updated' | 'removed' | 'unchanged' | 'absent';
@@ -128,7 +129,14 @@ async function readConfig(filePath: string): Promise<JsonObject> {
     const stat = await lstat(filePath);
     if (!stat.isFile() || stat.isSymbolicLink()) throw new Error('OpenCode config must be a regular file, not a symbolic link');
     if (stat.size > maxConfigBytes) throw new Error('OpenCode config exceeds the local size limit');
-    const value: unknown = JSON.parse((await readFile(filePath, 'utf8')).replace(/^\uFEFF/, ''));
+    const bounded = await readBoundedRegularFileNoFollow(
+      filePath,
+      maxConfigBytes,
+      'OpenCode config',
+      'OpenCode config exceeds the local size limit',
+    );
+    if (!bounded) return {};
+    const value: unknown = JSON.parse(bounded.bytes.toString('utf8').replace(/^\uFEFF/, ''));
     if (!isRecord(value)) throw new Error('OpenCode config root must be an object');
     return value;
   } catch (error) {

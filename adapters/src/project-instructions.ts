@@ -1,9 +1,10 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
-import { lstat, mkdir, open, readFile, realpath, rename, unlink } from 'node:fs/promises';
+import { lstat, mkdir, open, realpath, rename, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { isSameRealPathWithoutLinks, isWithinRealPaths, resolveRealPathWithoutLinks } from './path-safety.ts';
 import { looksCredentialLikeMcpValue } from './mcp-contract.ts';
+import { readBoundedRegularFileNoFollow } from './safe-file-read.ts';
 
 const maxInstructionFileBytes = 1 << 20;
 const maxGooseProcedureBytes = 24 << 10;
@@ -710,12 +711,14 @@ async function readTarget(target: string): Promise<ReadTarget> {
   if (!info) return { exists: false, bytes: Buffer.alloc(0), mode: 0o644 };
   if (!info.isFile() || info.isSymbolicLink()) throw new Error('project instruction target must be a regular non-symlink file');
   if (info.size > maxInstructionFileBytes) throw new Error('project instruction file exceeds the 1 MiB limit');
-  const bytes = await readFile(target);
-  const after = await lstat(target).catch(() => null);
-  if (!after?.isFile() || after.isSymbolicLink() || after.size !== info.size || after.mtimeMs !== info.mtimeMs) {
-    throw new Error('project instruction file changed while it was read');
-  }
-  return { exists: true, bytes, mode: info.mode & 0o777 };
+  const bounded = await readBoundedRegularFileNoFollow(
+    target,
+    maxInstructionFileBytes,
+    'project instruction file',
+    'project instruction file exceeds the 1 MiB limit',
+  );
+  if (!bounded) return { exists: false, bytes: Buffer.alloc(0), mode: 0o644 };
+  return { exists: true, bytes: bounded.bytes, mode: info.mode & 0o777 };
 }
 
 function decodeDocument(bytes: Buffer): { text: string; bom: boolean; eol: string } {

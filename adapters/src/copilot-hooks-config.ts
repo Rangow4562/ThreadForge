@@ -1,7 +1,8 @@
 import { constants } from 'node:fs';
-import { lstat, mkdir, open, readFile, realpath, rename, unlink } from 'node:fs/promises';
+import { lstat, mkdir, open, realpath, rename, unlink } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
+import { readBoundedRegularFileNoFollow } from './safe-file-read.ts';
 
 export const copilotPlanGateManagedMarker = '--threadforge-plan-gate=copilot-v1';
 const copilotPlanGateRunnerMarker = '--threadforge-managed-copilot-plan-gate=v1';
@@ -170,7 +171,14 @@ async function readConfig(filePath: string): Promise<ReadConfig> {
     const stat = await lstat(filePath);
     if (!stat.isFile() || stat.isSymbolicLink()) throw new Error('Copilot hooks file must be a regular file');
     if (stat.size > maxConfigBytes) throw new Error('Copilot hooks file exceeds the size limit');
-    const bytes = await readFile(filePath);
+    const bounded = await readBoundedRegularFileNoFollow(
+      filePath,
+      maxConfigBytes,
+      'Copilot hooks file',
+      'Copilot hooks file exceeds the size limit',
+    );
+    if (!bounded) return { value: {}, snapshot: { bytes: null } };
+    const bytes = bounded.bytes;
     let value: unknown;
     try { value = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)); }
     catch { throw new Error('Copilot hooks file is not valid UTF-8 JSON; no changes were made'); }
@@ -267,8 +275,8 @@ async function assertUnchanged(filePath: string, snapshot: FileSnapshot): Promis
       stat.ino !== snapshot.identity.ino || stat.size !== snapshot.identity.size || stat.mtimeMs !== snapshot.identity.mtimeMs) {
     throw new Error('Copilot hooks file changed during update');
   }
-  const current = await readFile(filePath);
-  if (!snapshot.bytes?.equals(current)) throw new Error('Copilot hooks file changed during update');
+  const current = await readBoundedRegularFileNoFollow(filePath, maxConfigBytes, 'Copilot hooks file');
+  if (!current || !snapshot.bytes?.equals(current.bytes)) throw new Error('Copilot hooks file changed during update');
 }
 
 function validateCommand(command: string, runnerMarker = copilotPlanGateRunnerMarker, managedMarker = copilotPlanGateManagedMarker): void {

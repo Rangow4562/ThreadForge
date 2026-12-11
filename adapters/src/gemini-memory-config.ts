@@ -1,7 +1,8 @@
 import { constants } from 'node:fs';
-import { lstat, mkdir, open, readFile, realpath, rename, unlink } from 'node:fs/promises';
+import { lstat, mkdir, open, realpath, rename, unlink } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
+import { readBoundedRegularFileNoFollow } from './safe-file-read.ts';
 
 export const geminiMemoryManagedMarker = '--threadforge-memory=gemini-v1';
 const geminiMemoryRunnerMarker = '--threadforge-managed-gemini-memory=v1';
@@ -136,7 +137,14 @@ async function readSettings(filePath: string): Promise<JsonObject> {
     const stat = await lstat(filePath);
     if (!stat.isFile() || stat.isSymbolicLink()) throw new Error('Gemini settings must be a regular file');
     if (stat.size > maxSettingsBytes) throw new Error('Gemini settings exceed the local size limit');
-    const parsed: unknown = JSON.parse((await readFile(filePath, 'utf8')).replace(/^\uFEFF/, ''));
+    const bounded = await readBoundedRegularFileNoFollow(
+      filePath,
+      maxSettingsBytes,
+      'Gemini settings',
+      'Gemini settings exceed the local size limit',
+    );
+    if (!bounded) return {};
+    const parsed: unknown = JSON.parse(bounded.bytes.toString('utf8').replace(/^\uFEFF/, ''));
     if (!isRecord(parsed)) throw new Error('Gemini settings root must be an object');
     return parsed;
   } catch (error) {

@@ -1,8 +1,9 @@
 import { constants } from 'node:fs';
-import { lstat, mkdir, open, readFile, realpath, rename, unlink } from 'node:fs/promises';
+import { lstat, mkdir, open, realpath, rename, unlink } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
+import { readBoundedRegularFileNoFollow } from './safe-file-read.ts';
 
 const maxSettingsBytes = 8 << 20;
 const stateSchema = 'threadforge.gemini-telemetry-state.v1';
@@ -132,7 +133,14 @@ async function readJson(filePath: string, label: string): Promise<JsonObject> {
     const stat = await lstat(filePath);
     if (!stat.isFile() || stat.isSymbolicLink()) throw new Error(`${label} must be a regular file`);
     if (stat.size > maxSettingsBytes) throw new Error(`${label} exceeds the local size limit`);
-    const value: unknown = JSON.parse((await readFile(filePath, 'utf8')).replace(/^\uFEFF/, ''));
+    const bounded = await readBoundedRegularFileNoFollow(
+      filePath,
+      maxSettingsBytes,
+      label,
+      `${label} exceeds the local size limit`,
+    );
+    if (!bounded) return {};
+    const value: unknown = JSON.parse(bounded.bytes.toString('utf8').replace(/^\uFEFF/, ''));
     if (!isRecord(value)) throw new Error(`${label} root must be an object`);
     return value;
   } catch (error) {

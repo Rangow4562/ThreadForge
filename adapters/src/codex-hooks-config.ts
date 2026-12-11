@@ -1,7 +1,8 @@
 import { constants } from 'node:fs';
-import { lstat, mkdir, open, readFile, realpath, rename, unlink } from 'node:fs/promises';
+import { lstat, mkdir, open, realpath, rename, unlink } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
+import { readBoundedRegularFileNoFollow } from './safe-file-read.ts';
 
 export const codexManagedMarker = '--threadforge-hook=codex';
 export const codexMemoryManagedMarker = '--threadforge-memory=codex-v1';
@@ -174,7 +175,14 @@ async function readConfig(filePath: string): Promise<JsonObject> {
     const stat = await lstat(filePath);
     if (!stat.isFile() || stat.isSymbolicLink()) throw new Error('Codex hooks config must be a regular file');
     if (stat.size > maxSettingsBytes) throw new Error('Codex hooks config exceeds the local size limit');
-    const value: unknown = JSON.parse((await readFile(filePath, 'utf8')).replace(/^\uFEFF/, ''));
+    const bounded = await readBoundedRegularFileNoFollow(
+      filePath,
+      maxSettingsBytes,
+      'Codex hooks config',
+      'Codex hooks config exceeds the local size limit',
+    );
+    if (!bounded) return {};
+    const value: unknown = JSON.parse(bounded.bytes.toString('utf8').replace(/^\uFEFF/, ''));
     if (!isRecord(value)) throw new Error('Codex hooks config root must be an object');
     return value;
   } catch (error) {

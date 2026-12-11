@@ -1,7 +1,8 @@
 import { constants } from 'node:fs';
-import { lstat, mkdir, open, readFile, realpath, rename, unlink } from 'node:fs/promises';
+import { lstat, mkdir, open, realpath, rename, unlink } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
+import { readBoundedRegularFileNoFollow } from './safe-file-read.ts';
 
 export const cursorManagedMarker = '--threadforge-hook=cursor';
 export const cursorMemoryManagedMarker = '--threadforge-memory=cursor-v1';
@@ -181,7 +182,14 @@ async function readSettings(filePath: string): Promise<JsonObject> {
     const stat = await lstat(filePath);
     if (!stat.isFile() || stat.isSymbolicLink()) throw new Error('Cursor hooks config must be a regular file');
     if (stat.size > maxSettingsBytes) throw new Error('Cursor hooks config exceeds the local size limit');
-    const value: unknown = JSON.parse((await readFile(filePath, 'utf8')).replace(/^\uFEFF/, ''));
+    const bounded = await readBoundedRegularFileNoFollow(
+      filePath,
+      maxSettingsBytes,
+      'Cursor hooks config',
+      'Cursor hooks config exceeds the local size limit',
+    );
+    if (!bounded) return { version: 1, hooks: {} };
+    const value: unknown = JSON.parse(bounded.bytes.toString('utf8').replace(/^\uFEFF/, ''));
     if (!isRecord(value)) throw new Error('Cursor hooks config root must be an object');
     if (value.version !== undefined && value.version !== 1) throw new Error('unsupported Cursor hooks config version');
     return value;

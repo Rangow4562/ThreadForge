@@ -1,7 +1,8 @@
 import { constants } from 'node:fs';
-import { lstat, mkdir, open, readFile, realpath, rename, unlink } from 'node:fs/promises';
+import { lstat, mkdir, open, realpath, rename, unlink } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
+import { readBoundedRegularFileNoFollow } from './safe-file-read.ts';
 
 export const opencodePlanAgentName = 'threadforge-plan';
 export const opencodePlanAgentManagedMarker = 'threadforge-managed-opencode-plan-agent:v1';
@@ -112,7 +113,13 @@ async function readManagedTarget(filePath: string): Promise<string | undefined> 
     const stat = await lstat(filePath);
     if (!stat.isFile() || stat.isSymbolicLink()) throw new Error('OpenCode plan-agent target must be a regular file');
     if (stat.size > maxAgentBytes) throw new Error('OpenCode plan-agent file exceeds the local size limit');
-    return await readFile(filePath, 'utf8');
+    const bounded = await readBoundedRegularFileNoFollow(
+      filePath,
+      maxAgentBytes,
+      'OpenCode plan-agent file',
+      'OpenCode plan-agent file exceeds the local size limit',
+    );
+    return bounded?.bytes.toString('utf8');
   } catch (error) {
     if (isCode(error, 'ENOENT')) return undefined;
     if (error instanceof Error && error.message.startsWith('OpenCode plan-agent')) throw error;

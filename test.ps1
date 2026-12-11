@@ -62,8 +62,54 @@ function Invoke-PythonCheck {
     Invoke-Check -Label $Label -Executable 'python' -Arguments $Arguments -WorkingDirectory $WorkingDirectory
 }
 
+function Ensure-NpmDependencies {
+    param(
+        [Parameter(Mandatory = $true)][string]$Label,
+        [Parameter(Mandatory = $true)][string]$WorkingDirectory
+    )
+
+    $nodeModulesPath = Join-Path $WorkingDirectory 'node_modules'
+    if (-not (Test-Path -LiteralPath $nodeModulesPath -PathType Container)) {
+        Invoke-Check -Label "Install $Label locked dependencies (npm ci)" -Executable 'npm' `
+            -Arguments @('ci') -WorkingDirectory $WorkingDirectory
+    }
+}
+
+function Invoke-ShellSyntaxCheck {
+    param(
+        [Parameter(Mandatory = $true)][string]$Label,
+        [Parameter(Mandatory = $true)][string]$RelativePath
+    )
+
+    try {
+        $sourcePath = Join-Path $RepositoryRoot $RelativePath
+        $contents = [System.IO.File]::ReadAllText($sourcePath)
+        $normalizedContents = $contents.Replace("`r`n", "`n").Replace("`r", "`n")
+        Write-Host "== $Label =="
+        $normalizedContents | & 'bash' '-n'
+        $exitCode = $LASTEXITCODE
+        if ($exitCode -ne 0) {
+            $message = "Exited with code $exitCode."
+            Write-Host "FAILED: $Label — $message" -ForegroundColor Red
+            $script:CheckResults.Add([pscustomobject]@{ Label = $Label; Status = 'failed'; Detail = $message })
+        }
+        else {
+            Write-Host "PASSED: $Label" -ForegroundColor Green
+            $script:CheckResults.Add([pscustomobject]@{ Label = $Label; Status = 'passed'; Detail = '' })
+        }
+    }
+    catch {
+        $message = $_.Exception.Message
+        Write-Host "FAILED: $Label — $message" -ForegroundColor Red
+        $script:CheckResults.Add([pscustomobject]@{ Label = $Label; Status = 'failed'; Detail = $message })
+    }
+}
+
 Invoke-Check -Label 'Go module integrity' -Executable 'go' -Arguments @('mod', 'verify') -WorkingDirectory $RepositoryRoot
 Invoke-Check -Label 'Go tests' -Executable 'go' -Arguments @('test', './...') -WorkingDirectory $RepositoryRoot
+Invoke-Check -Label 'Procedure graph validation and projection fuzz (15 seconds)' -Executable 'go' `
+    -Arguments @('test', './pkg/proceduregraph', '-run', '^$', '-fuzz=FuzzProcedureGraphValidationAndProjection', '-fuzztime=15s', '-parallel=2') `
+    -WorkingDirectory $RepositoryRoot
 Invoke-Check -Label 'Go vet' -Executable 'go' -Arguments @('vet', './...') -WorkingDirectory $RepositoryRoot
 Invoke-Check -Label 'Go vulnerability scan (govulncheck v1.9.0)' -Executable 'python' `
     -Arguments @('scripts/run_govulncheck.py') -WorkingDirectory $RepositoryRoot
@@ -87,12 +133,9 @@ Invoke-PythonCheck -Label 'Python sdist/wheel build, content audit, and installe
 $DependencyInventoryOutput = Join-Path ([System.IO.Path]::GetTempPath()) ("threadforge-dependency-inventory-" + [guid]::NewGuid().ToString('N') + '.json')
 Invoke-PythonCheck -Label 'Dependency manifest inventory (not legal clearance)' -Arguments @('scripts/generate_dependency_inventory.py', '--repo-root', $RepositoryRoot, '--output', $DependencyInventoryOutput) -WorkingDirectory $RepositoryRoot
 if (Get-Command 'bash' -ErrorAction SilentlyContinue) {
-    Invoke-Check -Label 'Coding runner shell syntax' -Executable 'bash' `
-        -Arguments @('-n', 'domains/coding/scripts/run_eval.sh') -WorkingDirectory $RepositoryRoot
-    Invoke-Check -Label 'Workspace runner shell syntax' -Executable 'bash' `
-        -Arguments @('-n', 'domains/workspace/produce.sh') -WorkingDirectory $RepositoryRoot
-    Invoke-Check -Label 'Elasticsearch stack integration shell syntax' -Executable 'bash' `
-        -Arguments @('-n', 'scripts/test-elasticsearch-stack.sh') -WorkingDirectory $RepositoryRoot
+    Invoke-ShellSyntaxCheck -Label 'Coding runner shell syntax' -RelativePath 'domains/coding/scripts/run_eval.sh'
+    Invoke-ShellSyntaxCheck -Label 'Workspace runner shell syntax' -RelativePath 'domains/workspace/produce.sh'
+    Invoke-ShellSyntaxCheck -Label 'Elasticsearch stack integration shell syntax' -RelativePath 'scripts/test-elasticsearch-stack.sh'
 } else {
     Write-Host 'SKIPPED: Coding runner shell syntax (Bash is unavailable)'
 }
@@ -100,19 +143,22 @@ if ($env:OS -eq 'Windows_NT') {
     Invoke-Check -Label 'Windows user-local release installer' -Executable 'pwsh' `
         -Arguments @('-NoProfile', '-File', (Join-Path $RepositoryRoot 'packaging/windows/test-install.ps1')) -WorkingDirectory $RepositoryRoot
 }
+$AdapterRoot = Join-Path $RepositoryRoot 'adapters'
+$BrowserExtensionRoot = Join-Path $AdapterRoot 'browser-extension'
+Ensure-NpmDependencies -Label 'TypeScript adapter' -WorkingDirectory $AdapterRoot
+Ensure-NpmDependencies -Label 'browser extension' -WorkingDirectory $BrowserExtensionRoot
 Invoke-Check -Label 'TypeScript adapter dependency audit (low and above)' -Executable 'npm' `
-    -Arguments @('audit', '--audit-level=low') -WorkingDirectory (Join-Path $RepositoryRoot 'adapters')
-Invoke-Check -Label 'TypeScript adapter type check' -Executable 'npm' -Arguments @('run', 'check') -WorkingDirectory (Join-Path $RepositoryRoot 'adapters')
-Invoke-Check -Label 'TypeScript adapter tests' -Executable 'npm' -Arguments @('test') -WorkingDirectory (Join-Path $RepositoryRoot 'adapters')
-Invoke-Check -Label 'TypeScript adapter package contents' -Executable 'npm' -Arguments @('run', 'test:package') -WorkingDirectory (Join-Path $RepositoryRoot 'adapters')
+    -Arguments @('audit', '--audit-level=low') -WorkingDirectory $AdapterRoot
+Invoke-Check -Label 'TypeScript adapter type check' -Executable 'npm' -Arguments @('run', 'check') -WorkingDirectory $AdapterRoot
+Invoke-Check -Label 'TypeScript adapter tests' -Executable 'npm' -Arguments @('test') -WorkingDirectory $AdapterRoot
+Invoke-Check -Label 'TypeScript adapter package contents' -Executable 'npm' -Arguments @('run', 'test:package') -WorkingDirectory $AdapterRoot
 if ($env:THREADFORGE_OPENCODE_V2_BIN) {
     Invoke-Check -Label 'OpenCode V2 isolated plugin smoke' -Executable 'npm' `
-        -Arguments @('run', 'test:opencode-v2-plugin') -WorkingDirectory (Join-Path $RepositoryRoot 'adapters')
+        -Arguments @('run', 'test:opencode-v2-plugin') -WorkingDirectory $AdapterRoot
 }
 else {
     Write-Host 'OPTIONAL: OpenCode V2 smoke — set THREADFORGE_OPENCODE_V2_BIN to a checksum-verified OpenCode V2 executable.'
 }
-$BrowserExtensionRoot = Join-Path $RepositoryRoot 'adapters/browser-extension'
 $BrowserValidationRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("threadforge-browser-validation-" + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $BrowserValidationRoot | Out-Null
 Invoke-Check -Label 'Browser extension dependency audit (low and above)' -Executable 'npm' `
@@ -136,7 +182,7 @@ $hasCodex = [bool](Get-Command 'codex' -ErrorAction SilentlyContinue)
 $hasClaude = [bool](Get-Command 'claude' -ErrorAction SilentlyContinue)
 if ($hasOpenCode -and $hasGemini -and $hasCodex -and $hasClaude) {
     Invoke-Check -Label 'Installed host smoke (OpenCode/Gemini/Codex/Claude/Antigravity/Command Code, deterministic local fixtures)' -Executable 'npm' `
-        -Arguments @('run', 'test:installed-skills') -WorkingDirectory (Join-Path $RepositoryRoot 'adapters')
+        -Arguments @('run', 'test:installed-skills') -WorkingDirectory $AdapterRoot
 }
 else {
     $message = 'Install OpenCode, Gemini CLI, Codex CLI, and Claude Code to run the complete no-model host smoke.'
@@ -145,7 +191,7 @@ else {
 }
 if (Get-Command 'cmdc.ps1' -ErrorAction SilentlyContinue) {
     Invoke-Check -Label 'Command Code telemetry mod install/inspect/remove smoke (isolated project; no agent run)' -Executable 'npm' `
-        -Arguments @('run', 'test:command-code-mod-host') -WorkingDirectory (Join-Path $RepositoryRoot 'adapters')
+        -Arguments @('run', 'test:command-code-mod-host') -WorkingDirectory $AdapterRoot
 }
 else {
     $message = 'The Command Code CLI is not installed; host mod source packaging and unit tests still run.'

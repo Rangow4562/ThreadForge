@@ -2,6 +2,8 @@
 
 The adapter CLI can configure Threadforge's project-scoped MCP server for an explicitly selected set of hosts. It composes preservation-aware installers for Claude Code, Command Code, GitHub Copilot CLI, Qoder CLI, ZCode, Kimi Code, Cursor, Antigravity, Gemini CLI, Qwen Code, Codex in ChatGPT desktop, Codex CLI, the Codex IDE extension, and OpenCode. Claude Code, Command Code, GitHub Copilot CLI, and Qoder CLI share the standard project `.mcp.json` manager; ZCode uses `.zcode/config.json` with nested `mcp.servers`; Kimi Code uses `.kimi-code/mcp.json`; the three Codex host IDs share one `.codex/config.toml`. Selecting aliases for a shared file is idempotent, with the first operation changing the file and later operations reporting `unchanged` or `absent`.
 
+For a combined, explicit workflow that also installs advisory project instructions, see [integrated project memory bootstrap](project-memory-bootstrap.md). It preserves each manager's per-file behavior but does not make the cross-file operation atomic.
+
 Run the read-only plan first:
 
 ```powershell

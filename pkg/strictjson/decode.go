@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"unicode/utf8"
 )
 
 const (
@@ -18,6 +19,9 @@ const (
 // Decode first validates JSON structure and unique object keys, then decodes
 // one value into target with unknown fields rejected.
 func Decode(data []byte, target any) error {
+	if !utf8.Valid(data) {
+		return errors.New("JSON must be valid UTF-8")
+	}
 	scan := &scanner{decoder: json.NewDecoder(bytes.NewReader(data)), maxTokens: MaxTokens}
 	if err := scan.value(0); err != nil {
 		return fmt.Errorf("invalid JSON structure: %w", err)

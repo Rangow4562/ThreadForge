@@ -126,6 +126,7 @@
     "pretest:package": "npm run build:package",
     "test:package": "node scripts/package-smoke.mjs",
     "test:installed-skills": "node --experimental-strip-types scripts/live-skill-smoke.mjs",
+    "test:aider-procedure-host": "node scripts/aider-procedure-host-smoke.mjs",
     "test:command-code-mod-host": "node scripts/command-code-mod-smoke.mjs",
     "test:opencode-v2-plugin": "node --experimental-strip-types scripts/opencode-v2-plugin-smoke.mjs",
     "test:opencode-memory": "node --experimental-strip-types scripts/opencode-memory-smoke.mjs",

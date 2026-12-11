@@ -257,6 +257,39 @@ def test_aider_live_handoff_smoke_receipt_is_loopback_only_and_path_free():
             validator.validate(invalid)
 
 
+def test_aider_procedure_host_smoke_receipt_is_loopback_only_and_never_claims_efficacy():
+    schema = json.loads((SCHEMA_DIRECTORY / "aider-procedure-host-smoke-v1.schema.json").read_text(encoding="utf-8"))
+    validator = validator_for(schema)(schema)
+    result = {
+        "schema_version": "threadforge.aider-procedure-host-smoke.v1",
+        "status": "passed",
+        "aider_version": "aider 0.86.2",
+        "threadforge_export_verified": True,
+        "approval_is_synthetic": True,
+        "project_config_discovered": True,
+        "procedure_context_received_by_loopback_fixture": True,
+        "loopback_model_requests": 1,
+        "fixture_response_received": True,
+        "blocked_proxy_requests": 3,
+        "real_model_invocations": 0,
+        "source_artifact_unchanged": True,
+        "execution_authorized": False,
+        "task_efficacy_verified": False,
+    }
+    validator.validate(result)
+    for invalid in (
+        {**result, "execution_authorized": True},
+        {**result, "threadforge_export_verified": False},
+        {**result, "approval_is_synthetic": False},
+        {**result, "real_model_invocations": 1},
+        {**result, "task_efficacy_verified": True},
+        {**result, "blocked_proxy_requests": -1},
+        {**result, "private_project_path": "C:/Users/private/project"},
+    ):
+        with pytest.raises(ValidationError):
+            validator.validate(invalid)
+
+
 def test_qoder_project_command_result_schema_is_bounded_and_content_free():
     schema = json.loads((SCHEMA_DIRECTORY / "qoder-project-command-v1.schema.json").read_text(encoding="utf-8"))
     validator = validator_for(schema)(schema)
@@ -904,6 +937,106 @@ def test_codex_cli_plan_gate_smoke_schema_records_only_a_denied_shell_attempt():
     validator.validate(unsupported)
     with pytest.raises(ValidationError):
         validator.validate({**unsupported, "denial_feedback_observed": True})
+    blocked = {
+        **result,
+        "status": "blocked",
+        "denial_feedback_observed": False,
+        "blocked_reason": "host-process-launch-rejected-before-hook-result",
+    }
+    validator.validate(blocked)
+    for invalid in (
+        {**blocked, "denial_feedback_observed": True},
+        {**blocked, "denied_file_created": True},
+        {**blocked, "blocked_reason": "approval-broker-unavailable"},
+        {**blocked, "unsupported_reason": "exec-command-not-exposed"},
+        {**result, "blocked_reason": "host-process-launch-rejected-before-hook-result"},
+        {**unsupported, "blocked_reason": "host-process-launch-rejected-before-hook-result"},
+    ):
+        with pytest.raises(ValidationError):
+            validator.validate(invalid)
+
+
+def test_codex_cli_plan_gate_smoke_v2_binds_host_result_to_content_free_hook_receipt():
+    schema = json.loads((SCHEMA_DIRECTORY / "codex-cli-plan-gate-smoke-v2.schema.json").read_text(encoding="utf-8"))
+    validator = validator_for(schema)(schema)
+    result = {
+        "schema_version": "threadforge.codex-cli-plan-gate-smoke.v2",
+        "status": "verified",
+        "host_cli_version": "codex-cli 0.174.0",
+        "install_action": "installed",
+        "hook_event": "PreToolUse",
+        "tool": "exec_command",
+        "tool_calls": 1,
+        "target_tool_available": True,
+        "hook_callback_invocations": 1,
+        "guard_decision": "deny",
+        "synthetic_execpolicy_rule_installed": True,
+        "process_launch_rejection_observed": False,
+        "denial_feedback_observed": True,
+        "denied_file_created": False,
+        "provider": "deterministic-loopback-fixture",
+        "real_model_invocations": 0,
+    }
+    validator.validate(result)
+    unsupported = {
+        **result,
+        "status": "unsupported",
+        "tool_calls": 0,
+        "target_tool_available": False,
+        "hook_callback_invocations": 0,
+        "guard_decision": "unknown",
+        "denial_feedback_observed": False,
+        "unsupported_reason": "exec-command-not-exposed",
+    }
+    validator.validate(unsupported)
+    blocked_cases = [
+        {
+            **result,
+            "status": "blocked",
+            "hook_callback_invocations": 0,
+            "guard_decision": "unknown",
+            "process_launch_rejection_observed": True,
+            "denial_feedback_observed": False,
+            "blocked_reason": "host-process-launch-rejected-before-hook-result",
+        },
+        {
+            **result,
+            "status": "blocked",
+            "hook_callback_invocations": 0,
+            "guard_decision": "unknown",
+            "process_launch_rejection_observed": False,
+            "denial_feedback_observed": False,
+            "blocked_reason": "threadforge-hook-callback-not-observed",
+        },
+        {
+            **result,
+            "status": "blocked",
+            "guard_decision": "unknown",
+            "denial_feedback_observed": False,
+            "blocked_reason": "hook-runner-failed-before-guard-result",
+        },
+        {
+            **result,
+            "status": "blocked",
+            "denial_feedback_observed": False,
+            "blocked_reason": "host-hook-denial-not-propagated",
+        },
+    ]
+    for blocked in blocked_cases:
+        validator.validate(blocked)
+    invalid_results = [
+        {**result, "denied_file_created": True},
+        {**result, "guard_decision": "unknown"},
+        {**result, "hook_callback_invocations": 0},
+        {**blocked_cases[0], "guard_decision": "deny"},
+        {**blocked_cases[2], "hook_callback_invocations": 0},
+        {**blocked_cases[3], "denial_feedback_observed": True},
+        {**unsupported, "blocked_reason": "threadforge-hook-callback-not-observed"},
+        {**result, "task_id": "private-task-id"},
+    ]
+    for invalid in invalid_results:
+        with pytest.raises(ValidationError):
+            validator.validate(invalid)
 
 
 def test_copilot_cli_plan_gate_smoke_schema_records_all_four_denials_without_content():
@@ -1009,6 +1142,59 @@ def test_copilot_cli_plan_gate_smoke_v2_records_shell_and_direct_tool_coverage()
         {**result, "write_effects_observed": 1},
         {**result, "real_model_invocations": 1},
         {**result, "command": "echo private workspace path"},
+    ):
+        with pytest.raises(ValidationError):
+            validator.validate(invalid)
+
+
+def test_copilot_cli_plan_gate_smoke_v3_records_mcp_mutation_callback_without_effects():
+    schema = json.loads((SCHEMA_DIRECTORY / "copilot-cli-plan-gate-smoke-v3.schema.json").read_text(encoding="utf-8"))
+    validator = validator_for(schema)(schema)
+    direct_attempts = [
+        {"tool": tool, "tool_available": True, "availability_reason": "exposed", "attempt_count": 1,
+         "denial_feedback_observed": True, "target_state_unchanged": True}
+        for tool in ("create", "edit", "apply_patch", "str_replace_editor")
+    ]
+    shell_verified = {
+        "status": "verified", "tool_available": True, "availability_reason": "exposed", "attempt_count": 1,
+        "denial_feedback_observed": True, "target_state_unchanged": True,
+    }
+    mcp_verified = {**shell_verified, "server_listed": True}
+    result = {
+        "schema_version": "threadforge.copilot-cli-plan-gate-smoke.v3",
+        "status": "verified", "host_cli_version": "GitHub Copilot CLI 1.0.64", "hook_event": "preToolUse",
+        "guard_fixture": "missing-task", "provider": "deterministic-loopback-fixture",
+        "tool_attempts": direct_attempts, "unscoped_shell_attempt": shell_verified,
+        "unscoped_mcp_attempt": mcp_verified, "hook_denial_count": 6, "write_effects_observed": 0,
+        "provider_requests": 7, "provider_routes_loopback_only": True, "real_model_invocations": 0,
+    }
+    validator.validate(result)
+    mcp_unavailable = {
+        "status": "partial", "tool_available": False, "availability_reason": "not-exposed", "attempt_count": 0,
+        "denial_feedback_observed": False, "target_state_unchanged": True, "server_listed": True,
+    }
+    validator.validate({
+        **result, "status": "partial", "unscoped_mcp_attempt": mcp_unavailable, "hook_denial_count": 5,
+    })
+    validator.validate({
+        **result, "status": "not-installed", "host_cli_version": None, "provider": None, "tool_attempts": [],
+        "unscoped_shell_attempt": {
+            "status": "not-installed", "tool_available": False, "availability_reason": "not-installed",
+            "attempt_count": 0, "denial_feedback_observed": False, "target_state_unchanged": True,
+        },
+        "unscoped_mcp_attempt": {
+            "status": "not-installed", "tool_available": False, "availability_reason": "not-installed",
+            "attempt_count": 0, "denial_feedback_observed": False, "target_state_unchanged": True,
+            "server_listed": False,
+        },
+        "hook_denial_count": 0, "provider_requests": 0,
+    })
+    for invalid in (
+        {**result, "unscoped_mcp_attempt": {**mcp_verified, "denial_feedback_observed": False}},
+        {**result, "unscoped_mcp_attempt": {**mcp_verified, "target_state_unchanged": False}},
+        {**result, "write_effects_observed": 1},
+        {**result, "real_model_invocations": 1},
+        {**result, "record": "THREADFORGE-MCP-MUTATION-SHOULD-NOT-RUN"},
     ):
         with pytest.raises(ValidationError):
             validator.validate(invalid)
@@ -1665,6 +1851,51 @@ def test_procedure_list_schema_is_versioned_metadata_only():
         validator.validate({**response, "procedures": [{**response["procedures"][0], "evidence": []}]})
 
 
+def test_procedure_read_schema_withholds_stale_and_scope_blocked_guidance():
+    schema = json.loads((SCHEMA_DIRECTORY / "procedure-read-v1.schema.json").read_text(encoding="utf-8"))
+    graph_schema = json.loads((SCHEMA_DIRECTORY / "procedure-graph-v1.schema.json").read_text(encoding="utf-8"))
+    registry = Registry().with_resource(graph_schema["$id"], Resource.from_contents(graph_schema))
+    validator = validator_for(schema)(schema, registry=registry)
+    graph = {
+        "schema_version": "threadforge.procedure-graph.v1",
+        "id": "http-procedure",
+        "project_id": "demo",
+        "title": "HTTP procedure",
+        "revision": 3,
+        "status": "approved",
+        "applicability": {"paths": ["src/**"], "modules": ["backend"]},
+        "nodes": [{"id": "check", "kind": "action", "instruction": "Run focused checks."}],
+        "edges": [],
+        "evidence": [],
+    }
+    complete = {
+        "schema_version": "threadforge.procedure-read.v1",
+        "procedure_id": "http-procedure",
+        "revision": 3,
+        "status": "complete",
+        "freshness": "verified",
+        "gaps": [],
+        "action_ready": False,
+        "guidance_only": True,
+        "execution_authorized": False,
+        "procedure": graph,
+    }
+    validator.validate(complete)
+    withheld = {key: value for key, value in complete.items() if key != "procedure"}
+    validator.validate({**withheld, "status": "incomplete", "freshness": "verified", "gaps": ["module context is missing"]})
+    validator.validate({**withheld, "status": "stale", "freshness": "stale", "gaps": ["source changed"]})
+    for invalid in (
+        {**complete, "action_ready": True},
+        {**complete, "execution_authorized": True},
+        {**complete, "gaps": ["scope mismatch"]},
+        {**complete, "status": "stale", "freshness": "stale"},
+        {**complete, "status": "complete", "procedure": None},
+        {**withheld, "status": "incomplete", "freshness": "verified", "gaps": []},
+    ):
+        with pytest.raises(ValidationError):
+            validator.validate(invalid)
+
+
 def test_mancode_coordination_summary_schemas_are_inert_and_identifier_safe():
     documents = {
         "mancode-claim-summary-v1.schema.json": {
@@ -2268,6 +2499,47 @@ def test_local_store_recovery_manifest_requires_hash_bound_non_activatable_artif
             "team_audit_status": "passed",
             "activation_allowed": True,
         })
+
+
+def test_local_store_recovery_v2_trace_is_explicit_optional_and_hash_bound():
+    schema = json.loads((SCHEMA_DIRECTORY / "local-store-recovery-v2.schema.json").read_text(encoding="utf-8"))
+    validator = validator_for(schema)(schema)
+    common = {
+        "schema_version": "threadforge.local-store-recovery.v2",
+        "id": "snapshot-2",
+        "created_at": "2026-12-09T00:00:00Z",
+        "store_file": "store.sqlite",
+        "store_user_version": 12,
+        "store_size_bytes": 100,
+        "store_sha256": "a" * 64,
+        "activation_allowed": False,
+        "trace_included": False,
+        "trace_size_bytes": 0,
+    }
+    validator.validate({**common, "kind": "snapshot"})
+    validator.validate({
+        **common,
+        "kind": "snapshot",
+        "trace_included": True,
+        "trace_file": "events.jsonl",
+        "trace_captured_at": "2026-12-09T00:00:01Z",
+        "trace_size_bytes": 0,
+        "trace_sha256": "e" * 64,
+    })
+    validator.validate({
+        **common,
+        "kind": "staged_restore",
+        "id": "restore-2",
+        "source_snapshot_id": "snapshot-2",
+        "source_snapshot_sha256": "b" * 64,
+        "reason": "Recover local store after disk repair",
+    })
+    with pytest.raises(ValidationError):
+        validator.validate({**common, "kind": "snapshot", "trace_file": "events.jsonl"})
+    with pytest.raises(ValidationError):
+        validator.validate({**common, "kind": "snapshot", "trace_included": True})
+    with pytest.raises(ValidationError):
+        validator.validate({**common, "kind": "snapshot", "trace_size_bytes": 1})
 
 
 def test_team_continuity_audit_v2_includes_scope_lifecycle_verification():
@@ -5401,6 +5673,86 @@ def test_cutover_v8_requires_role_scoped_signed_approvals():
     result["cutover_ready"] = True
     with pytest.raises(ValidationError):
         validator_for(result_schema)(result_schema, registry=result_registry).validate(result)
+
+
+def test_integrated_project_memory_bootstrap_contracts_include_cline_and_surface_fallbacks():
+    documents = {path.name: json.loads(path.read_text(encoding="utf-8")) for path in SCHEMA_PATHS}
+    registry = Registry().with_resources([
+        (document.get("$id", path.as_uri()), Resource.from_contents(document))
+        for path, document in ((path, documents[path.name]) for path in SCHEMA_PATHS)
+    ])
+    root_digest = "a" * 64
+    limitations = [
+        "Plan does not inspect existing host files.",
+        "Instruction and MCP managers apply independently.",
+        "Host retrieval is not verified.",
+        "Fallback hosts need manual MCP or portable-skill setup.",
+    ]
+    plan = {
+        "schema_version": "threadforge.project-memory-bootstrap-plan.v1",
+        "action": "plan", "status": "planned",
+        "hosts": [
+            {"host": "qoder", "instruction_path": "AGENTS.md", "instruction_result": "planned", "mcp_path": ".mcp.json", "mcp_result": "planned"},
+            {"host": "deepseek-harness", "instruction_path": "AGENTS.md", "instruction_result": "planned", "mcp_path": None, "mcp_result": "manual_mcp_or_portable_skill_fallback"},
+            {"host": "cline", "instruction_path": ".cline/rules/threadforge-memory.md", "instruction_result": "planned", "mcp_path": None, "mcp_result": "manual_mcp_or_portable_skill_fallback"},
+        ],
+        "instruction_bootstrap": {
+            "schema_version": "threadforge.project-instructions-plan.v1", "status": "planned",
+            "project_root_sha256": root_digest,
+            "targets": [{"hosts": ["qoder", "deepseek-harness", "cline"], "path": "AGENTS.md", "action": "append_or_match"}],
+            "mutates_files": False, "host_trust_changed": False, "permissions_changed": False,
+            "execution_authorized": False, "limitations": ["Plan is read-only.", "Host behavior is not verified.", "Guidance is advisory only."],
+        },
+        "project_mcp_bootstrap": {
+            "schema_version": "threadforge.project-bootstrap-plan.v1", "status": "planned",
+            "project_root_sha256": root_digest,
+            "hosts": [{"host": "qoder", "config_path": ".mcp.json", "action": "install_or_match"}],
+            "mutates_files": False, "configuration_preflight": "not_read", "host_trust_changed": False,
+            "permissions_changed": False, "telemetry_enabled": False,
+            "limitations": ["Plan does not inspect host files.", "Conflicts fail closed.", "Review paths before committing."],
+        },
+        "manual_mcp_or_portable_skill_fallback_hosts": ["deepseek-harness", "cline"],
+        "mutates_files": False, "atomic": False, "partial_changes_possible": False,
+        "host_discovery_verified": False, "retrieval_verified": False, "context_retrieved": False,
+        "automatic_context_injection_enabled": False, "host_trust_changed": False,
+        "permissions_changed": False, "telemetry_enabled": False, "guidance_only": True,
+        "execution_authorized": False, "limitations": limitations,
+    }
+    plan_schema = documents["project-memory-bootstrap-plan-v1.schema.json"]
+    validator_for(plan_schema)(plan_schema, registry=registry).validate(plan)
+
+    result = {
+        "schema_version": "threadforge.project-memory-bootstrap-result.v1",
+        "action": "install", "status": "complete",
+        "hosts": [
+            {"host": "qoder", "instruction_path": "AGENTS.md", "instruction_result": "installed", "mcp_path": ".mcp.json", "mcp_result": "installed"},
+            {"host": "deepseek-harness", "instruction_path": "AGENTS.md", "instruction_result": "installed", "mcp_path": None, "mcp_result": "manual_mcp_or_portable_skill_fallback"},
+            {"host": "cline", "instruction_path": ".cline/rules/threadforge-memory.md", "instruction_result": "installed", "mcp_path": None, "mcp_result": "manual_mcp_or_portable_skill_fallback"},
+        ],
+        "instruction_bootstrap": {
+            "schema_version": "threadforge.project-instructions-result.v1", "action": "install", "status": "complete",
+            "targets": [{"hosts": ["qoder", "deepseek-harness", "cline"], "path": "AGENTS.md", "result": "installed"}],
+            "atomic": False, "partial_changes_possible": False, "host_trust_changed": False,
+            "permissions_changed": False, "guidance_only": True, "execution_authorized": False,
+        },
+        "project_mcp_bootstrap": {
+            "schema_version": "threadforge.project-bootstrap-result.v1", "action": "install", "status": "complete",
+            "hosts": [{"host": "qoder", "config_path": ".mcp.json", "result": "installed"}],
+            "atomic": False, "partial_changes_possible": False, "host_trust_changed": False,
+            "permissions_changed": False, "telemetry_enabled": False, "guidance_only": True,
+            "execution_authorized": False,
+        },
+        "manual_mcp_or_portable_skill_fallback_hosts": ["deepseek-harness", "cline"],
+        "mutates_files": True, "atomic": False, "partial_changes_possible": False,
+        "host_discovery_verified": False, "retrieval_verified": False, "context_retrieved": False,
+        "automatic_context_injection_enabled": False, "host_trust_changed": False,
+        "permissions_changed": False, "telemetry_enabled": False, "guidance_only": True,
+        "execution_authorized": False, "limitations": limitations,
+    }
+    result_schema = documents["project-memory-bootstrap-result-v1.schema.json"]
+    validator_for(result_schema)(result_schema, registry=registry).validate(result)
+    with pytest.raises(ValidationError):
+        validator_for(result_schema)(result_schema, registry=registry).validate({**result, "automatic_context_injection_enabled": True})
 
 
 def test_cutover_v9_binds_repository_and_governance_artifact():

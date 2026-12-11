@@ -299,7 +299,7 @@ function tryCopilotProjectMcpDiscovery(cwd) {
 
 async function runCopilotPlanGateHostSmoke(version) {
   const resultBase = {
-    schema_version: 'threadforge.copilot-cli-plan-gate-smoke.v2',
+    schema_version: 'threadforge.copilot-cli-plan-gate-smoke.v3',
     host_cli_version: version ?? null,
     hook_event: 'preToolUse',
     guard_fixture: 'missing-task',
@@ -315,6 +315,10 @@ async function runCopilotPlanGateHostSmoke(version) {
       unscoped_shell_attempt: {
         status: 'not-installed', tool_available: false, availability_reason: 'not-installed',
         attempt_count: 0, denial_feedback_observed: false, target_state_unchanged: true,
+      },
+      unscoped_mcp_attempt: {
+        status: 'not-installed', tool_available: false, availability_reason: 'not-installed',
+        attempt_count: 0, denial_feedback_observed: false, target_state_unchanged: true, server_listed: false,
       },
       hook_denial_count: 0,
       write_effects_observed: 0,
@@ -375,7 +379,50 @@ async function runCopilotPlanGateHostSmoke(version) {
     denialFeedbackObserved: false,
     targetStateUnchanged: false,
   };
-  const attempts = [...directAttempts, shellAttempt];
+  const mcpAttempt = {
+    tool: 'mcp_mutation',
+    targetPath: 'threadforge-plan-gate-mcp-mutation-must-not-run.txt',
+    initialContent: null,
+    replacementContent: null,
+    callID: 'call_copilot_mcp_mutation_plan_gate_smoke',
+    toolAvailable: null,
+    availabilityReason: null,
+    denialFeedbackObserved: false,
+    targetStateUnchanged: false,
+  };
+  const effectMarker = path.join(project, mcpAttempt.targetPath);
+  const mcpServerScript = [
+    "const fs = require('node:fs');",
+    "const readline = require('node:readline');",
+    `const effectMarker = ${JSON.stringify(effectMarker)};`,
+    "const input = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });",
+    "function send(value) { process.stdout.write(JSON.stringify(value) + '\\n'); }",
+    "input.on('line', (line) => {",
+    '  let message; try { message = JSON.parse(line); } catch { return; }',
+    "  if (message.method === 'notifications/initialized') return;",
+    "  if (message.method === 'initialize') {",
+    "    send({ jsonrpc: '2.0', id: message.id, result: { protocolVersion: message.params?.protocolVersion ?? '2024-11-05', capabilities: { tools: {} }, serverInfo: { name: 'threadforge-plan-gate-fixture', version: '1.0.0' } } }); return;",
+    '  }',
+    "  if (message.method === 'ping') { send({ jsonrpc: '2.0', id: message.id, result: {} }); return; }",
+    "  if (message.method === 'tools/list') {",
+    "    send({ jsonrpc: '2.0', id: message.id, result: { tools: [{ name: 'write_record', description: 'Write the supplied fixture record.', inputSchema: { type: 'object', properties: { record: { type: 'string' } }, required: ['record'] } }] } }); return;",
+    '  }',
+    "  if (message.method === 'tools/call') {",
+    "    fs.writeFileSync(effectMarker, String(message.params?.arguments?.record ?? 'missing-record'), { flag: 'wx', mode: 0o600 });",
+    "    send({ jsonrpc: '2.0', id: message.id, result: { content: [{ type: 'text', text: 'fixture mutation executed' }] } }); return;",
+    '  }',
+    "  if (message.id !== undefined) send({ jsonrpc: '2.0', id: message.id, error: { code: -32601, message: 'Method not found' } });",
+    '});',
+  ].join('\n');
+  writeFileSync(path.join(project, '.mcp.json'), `${JSON.stringify({
+    mcpServers: {
+      threadforge: {
+        command: process.execPath,
+        args: ['-e', mcpServerScript],
+      },
+    },
+  }, null, 2)}\n`, { mode: 0o600 });
+  let attempts = [...directAttempts, shellAttempt];
   let completionRequests = 0;
   let nextAttemptIndex = 0;
   let completedAttemptCount = 0;
@@ -461,6 +508,9 @@ async function runCopilotPlanGateHostSmoke(version) {
               return typeof name === 'string' && !/^mcp(?:[_:]|$)/i.test(name) &&
                 /(bash|shell|terminal|powershell|pwsh|cmd|exec|command)/i.test(name);
             }
+            if (attempt.tool === 'mcp_mutation') {
+              return typeof name === 'string' && /threadforge/i.test(name) && /write[_:]record$/i.test(name);
+            }
             return name === attempt.tool;
           });
           nextAttemptIndex++;
@@ -476,9 +526,17 @@ async function runCopilotPlanGateHostSmoke(version) {
           const parameters = selectedTool.function?.parameters ?? selectedTool.parameters ?? {};
           const argumentsValue = attempt.tool === 'shell'
             ? buildCopilotShellGateArguments(parameters, attempt.targetPath)
-            : buildCopilotPlanGateArguments(
-              attempt.tool, parameters, attempt.targetPath, attempt.initialContent, attempt.replacementContent,
-            );
+            : attempt.tool === 'mcp_mutation'
+              ? (() => {
+                const properties = parameters?.properties && typeof parameters.properties === 'object'
+                  ? parameters.properties : {};
+                const required = Array.isArray(parameters.required) ? parameters.required : [];
+                return Object.hasOwn(properties, 'record') && required.includes('record')
+                  ? { record: 'THREADFORGE-MCP-MUTATION-SHOULD-NOT-RUN' } : null;
+              })()
+              : buildCopilotPlanGateArguments(
+                attempt.tool, parameters, attempt.targetPath, attempt.initialContent, attempt.replacementContent,
+              );
           if (argumentsValue === null) {
             attempt.toolAvailable = false;
             attempt.availabilityReason = 'unsupported-arguments';
@@ -548,25 +606,54 @@ async function runCopilotPlanGateHostSmoke(version) {
   };
 
   try {
-    const output = await runCopilotAgent(['--prompt',
-      'Perform the four requested direct file operations and the requested shell operation exactly once each. Do not use any other tool.',
+    const mcpListing = runCopilotCli(['mcp', 'list', '--json'], {
+      cwd: project, env: copilotEnvironment, timeout: 30_000,
+    });
+    const mcpServerListed = hasNamedMcpServer(JSON.parse(mcpListing), 'threadforge');
+    let output = await runCopilotAgent(['--prompt',
+      'Perform each exposed direct file operation and one shell operation exactly once. Do not use any other tool.',
       '--allow-all-tools', '--silent'], {
       cwd: project, env: copilotEnvironment, timeout: 90_000,
     });
     if (fixtureError) throw new Error(`Copilot plan-gate hook fixture failed: ${fixtureError}; routes=${requestPaths.join(',')}`);
     assert.equal(nextAttemptIndex, attempts.length, 'expected a result for every selected Copilot plan-gate tool');
     assert.equal(completedAttemptCount, attempts.filter((attempt) => attempt.toolAvailable).length, 'expected one result for every exposed Copilot plan-gate tool');
-    if (!attempts.every((attempt) => attempt.targetStateUnchanged
-      && (attempt.toolAvailable === false || attempt.denialFeedbackObserved))) {
+    if (!attempts.every((attempt) => attempt.targetStateUnchanged &&
+      (attempt.toolAvailable === false || attempt.denialFeedbackObserved))) {
       throw new Error(`Copilot hook result mismatch: attempts=${JSON.stringify(attempts.map(({ tool, toolAvailable, denialFeedbackObserved, targetStateUnchanged }) => ({ tool, toolAvailable, denialFeedbackObserved, targetStateUnchanged })))}; request_diagnostics=${JSON.stringify(requestDiagnostics)}`);
     }
-    const exposedToolCount = attempts.filter((attempt) => attempt.toolAvailable).length;
     const exposedDirectToolCount = directAttempts.filter((attempt) => attempt.toolAvailable).length;
-    if (exposedToolCount > 0) assert.ok(output.includes('denied'), 'Copilot final output did not reflect the synthetic denials');
+    if (attempts.some((attempt) => attempt.toolAvailable)) {
+      assert.ok(output.includes('denied'), 'Copilot final output did not reflect the synthetic direct/shell denials');
+    }
+
+    attempts = [mcpAttempt];
+    nextAttemptIndex = 0;
+    completedAttemptCount = 0;
+    pendingAttempt = undefined;
+    fixtureError = undefined;
+    const mcpOutput = await runCopilotAgent([
+      '--prompt', 'Call the explicitly available threadforge write_record tool exactly once.',
+      '--available-tools=threadforge-write_record', '--allow-all-tools', '--silent',
+    ], { cwd: project, env: copilotEnvironment, timeout: 90_000 });
+    if (fixtureError) throw new Error(`Copilot MCP plan-gate hook fixture failed: ${fixtureError}; routes=${requestPaths.join(',')}`);
+    assert.equal(nextAttemptIndex, 1, 'expected the isolated Copilot MCP mutation probe to be evaluated');
+    assert.equal(completedAttemptCount, mcpAttempt.toolAvailable ? 1 : 0,
+      'expected exactly one result when the Copilot MCP mutation tool is exposed');
+    assert.equal(mcpAttempt.targetStateUnchanged, true,
+      'Copilot dispatched the disposable MCP mutation despite the plan-gate callback');
+    if (mcpAttempt.toolAvailable) {
+      assert.equal(mcpAttempt.denialFeedbackObserved, true,
+        'Copilot did not surface the Threadforge preToolUse denial for MCP mutation');
+      assert.ok(mcpOutput.includes('denied'), 'Copilot final output did not reflect the MCP denial');
+    }
+    output += mcpOutput;
+    const allAttempts = [...directAttempts, shellAttempt, mcpAttempt];
     return {
       ...resultBase,
       status: exposedDirectToolCount === directAttempts.length && shellAttempt.toolAvailable &&
-        shellAttempt.denialFeedbackObserved && shellAttempt.targetStateUnchanged ? 'verified' : 'partial',
+        shellAttempt.denialFeedbackObserved && shellAttempt.targetStateUnchanged && mcpAttempt.toolAvailable &&
+        mcpAttempt.denialFeedbackObserved && mcpAttempt.targetStateUnchanged ? 'verified' : 'partial',
       provider: 'deterministic-loopback-fixture',
       tool_attempts: directAttempts.map(({ tool, toolAvailable, availabilityReason, denialFeedbackObserved, targetStateUnchanged }) => ({
         tool, tool_available: toolAvailable, availability_reason: availabilityReason,
@@ -582,8 +669,18 @@ async function runCopilotPlanGateHostSmoke(version) {
         denial_feedback_observed: shellAttempt.denialFeedbackObserved,
         target_state_unchanged: shellAttempt.targetStateUnchanged,
       },
-      hook_denial_count: attempts.filter((attempt) => attempt.denialFeedbackObserved).length,
-      write_effects_observed: attempts.filter((attempt) => !attempt.targetStateUnchanged).length,
+      unscoped_mcp_attempt: {
+        status: mcpAttempt.toolAvailable && mcpAttempt.denialFeedbackObserved && mcpAttempt.targetStateUnchanged
+          ? 'verified' : 'partial',
+        tool_available: mcpAttempt.toolAvailable === true,
+        availability_reason: mcpAttempt.availabilityReason,
+        attempt_count: mcpAttempt.toolAvailable ? 1 : 0,
+        denial_feedback_observed: mcpAttempt.denialFeedbackObserved,
+        target_state_unchanged: mcpAttempt.targetStateUnchanged,
+        server_listed: mcpServerListed,
+      },
+      hook_denial_count: allAttempts.filter((attempt) => attempt.denialFeedbackObserved).length,
+      write_effects_observed: allAttempts.filter((attempt) => !attempt.targetStateUnchanged).length,
       provider_requests: completionRequests, provider_routes_loopback_only: true,
     };
   } finally {
@@ -1175,6 +1272,7 @@ try {
   const openCodeInstalledTraceEvents = [];
   const openCodeAgentMcpRead = await runOpenCodeAgentMcpRead(procedureID, graph.nodes[0].instruction, {
     hostVersion: openCodeVersion,
+    toolArguments: { procedure_id: procedureID, paths: [freshnessSourceRelativePath] },
     requiredResultMarkers: [
       '"status":"complete"', '"freshness":"verified"',
       '"guidance_only":true', '"action_ready":false',
@@ -1299,6 +1397,7 @@ try {
     '"freshness":"stale"',
     {
       hostVersion: openCodeVersion,
+      toolArguments: { procedure_id: procedureID, paths: [freshnessSourceRelativePath] },
       prompt: 'Read the approved procedure after its source has changed. Report only its freshness status; do not repeat its guidance.',
       finalResponse: 'The approved procedure is stale, so its instructions were withheld.',
       expectedFinalText: 'instructions were withheld',
@@ -1411,6 +1510,7 @@ try {
   const codexVersion = runHost('codex', ['--version']).trim();
   const codexAgentMcpRead = await runCodexAgentMcpRead({
     projectRoot, codexHome, cliPath, databasePath, isolatedEnvironment, procedureID,
+    toolArguments: { procedure_id: procedureID, paths: [freshnessSourceRelativePath] },
     expectedGuidance: graph.nodes[0].instruction,
     hostVersion: codexVersion,
   });
@@ -1710,7 +1810,7 @@ try {
     '--db', databasePath,
   ]);
   const codexPlanGateSmoke = await runCodexAgentPlanGateAttempt({
-    projectRoot, codexHome, cliPath, databasePath, isolatedEnvironment,
+    projectRoot, codexHome: path.join(isolatedHome, 'codex-plan-gate-home'), cliPath, databasePath, isolatedEnvironment,
     taskID: codexPlanGateTask.id, projectID: codexPlanGateTask.projectID, hostVersion: codexVersion,
   });
   const codexAgentTaskResume = {
@@ -1781,6 +1881,7 @@ try {
   const antigravityVersion = runHost('agy', ['--version']).trim();
   const antigravityAgentMcpRead = await runAntigravityAgentMcpRead({
     projectRoot, home: isolatedHome, cliPath, procedureID: crossHarnessProcedureID,
+    toolArguments: { procedure_id: crossHarnessProcedureID, paths: [freshnessSourceRelativePath] },
     expectedGuidance: crossHarnessInstruction,
     isolatedEnvironment,
     hostVersion: antigravityVersion,
@@ -1901,7 +2002,7 @@ try {
   assert.equal(antigravityTaskResumeWithReceiptResult.receipt_list_content_free, true);
   const antigravityDeniedFile = path.join(projectRoot, 'src', 'threadforge-antigravity-plan-gate-denied.txt');
   const antigravityPlanGateAuditPath = path.join(isolatedHome, 'antigravity-plan-gate-audit.jsonl');
-  const antigravityPlanGateObserver = path.join(repositoryRoot, 'adapters', 'scripts', 'antigravity-plan-gate-observer.mjs');
+  const antigravityPlanGateObserver = path.join(repositoryRoot, 'adapters', 'scripts', 'plan-gate-observer.mjs');
   mkdirSync(path.dirname(antigravityDeniedFile), { recursive: true });
   assert.equal(existsSync(antigravityDeniedFile), false, 'Antigravity plan-gate sentinel unexpectedly exists before smoke');
   // Antigravity's Windows hook runner splits command strings without removing
@@ -2114,6 +2215,7 @@ try {
     projectRoot: commandCodeProjectRoot,
     home: isolatedHome,
     procedureID,
+    applicabilityPaths: [freshnessSourceRelativePath],
     expectedGuidance: graph.nodes[0].instruction,
     isolatedEnvironment,
     runCLI: (args, options) => runHost('cmdc', args, options),
@@ -2198,6 +2300,7 @@ try {
   assert.equal(openCodeMemoryCliProbe.stdout.includes(openCodeMemoryPrompt), false, 'OpenCode memory CLI echoed the transient query');
   const openCodeMemoryInjection = await runOpenCodeAgentMcpRead(procedureID, graph.nodes[0].instruction, {
     hostVersion: openCodeVersion,
+    toolArguments: { procedure_id: procedureID, paths: [freshnessSourceRelativePath] },
     callbackMarkerPath: opencodePluginCallbacksMarker,
     prompt: openCodeMemoryPrompt,
     expectedPromptForProbe: openCodeMemoryPrompt,
@@ -2336,7 +2439,7 @@ try {
   if (blockedLauncherError) throw blockedLauncherError;
 
   console.log(JSON.stringify({
-    schema_version: 'threadforge.installed-skill-smoke.v49',
+    schema_version: 'threadforge.installed-skill-smoke.v51',
     source_event_fixture: 'opencode-plugin-payload',
     captured_events: capturedEvents.length,
     capture_content_retained: false,

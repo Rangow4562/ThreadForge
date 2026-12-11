@@ -123,7 +123,7 @@ test('installs Codex patch and shell plan gate separately and preserves hooks, t
     let config = JSON.parse(await readFile(file, 'utf8'));
     assert.deepEqual(config.hooks.PreToolUse[0], userHook);
     assert.deepEqual(config.hooks.PreToolUse[1], {
-      matcher: '^(apply_patch|exec_command)$',
+      matcher: '^(apply_patch|Bash|exec_command)$',
       hooks: [{ type: 'command', command: planGateCommand, timeout: 5 }],
     });
     assert.equal(config.hooks.UserPromptSubmit[0].hooks[0].command, 'echo user-prompt');

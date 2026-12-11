@@ -5,14 +5,15 @@ Threadforge provides a partial Antigravity integration: an observational hook ad
 - User: `<home>/.gemini/config/hooks.json`
 - Project: `<project>/.agents/hooks.json`
 
-Install with the complete command that launches the adapter and includes its ownership marker:
+Install the observational hooks without constructing a host command. The installer derives the runner next to itself: a compiled `dist/antigravity-hook.js` in the installed adapter package, or the TypeScript source plus Node's strip-types option in a development checkout.
 
 ```powershell
-npm.cmd --prefix adapters run adapter -- antigravity install --command 'node --experimental-strip-types "<absolute-path-to-antigravity-hook.ts>" --threadforge-hook=antigravity'
-npm.cmd --prefix adapters run adapter -- antigravity install --scope project --project-root <absolute-project-path> --command 'node --experimental-strip-types "<absolute-path-to-antigravity-hook.ts>" --threadforge-hook=antigravity'
+npm.cmd --prefix adapters run adapter -- antigravity install
+npm.cmd --prefix adapters run adapter -- antigravity install --scope project --project-root <absolute-project-path>
+threadforge-adapter antigravity install --scope project --project-root <absolute-project-path>
 ```
 
-Use `antigravity update` with the same scope and command to replace only marked Threadforge hooks. Use `antigravity uninstall` with the matching scope to remove them. The default scope is `user`. Review the generated file and restart Antigravity so it reloads the configuration. The source-based Node command is for development; a distributable hook executable/package remains a release gap.
+Use `antigravity update` with the same scope to replace only marked Threadforge hooks. Use `antigravity uninstall` with the matching scope to remove them. The default scope is `user`. Review the generated file and restart Antigravity so it reloads the configuration. A custom `--command` remains available for deployments that need a different runner, but it must include the `--threadforge-hook=antigravity` ownership marker. The package smoke now installs the packed adapter offline, invokes its installed CLI to install the default Antigravity hooks, runs the compiled hook against a loopback fixture, checks payload minimization, and uninstalls from a disposable project. The adapter package remains private and is not generally distributed; public installation and release remain gated on license and release approvals.
 
 The observational manager writes the `threadforge-endpoint` owner block using the direct event schema: `PreInvocation`, `PostInvocation`, and `Stop` are handler arrays; `PostToolUse` uses a `matcher: "*"` group. It installs only these four non-decision events. It deliberately does not install `PreToolUse`, whose callback can control tool authorization and requires a decision, or `UserPromptSubmit`, which is not part of the current documented event list. Updates clean only Threadforge-marked legacy refs from the former nested schema while preserving user-owned refs. The manager also preserves unrelated top-level configuration and owner blocks, refuses malformed or oversized JSON, rejects symlink paths and unowned collisions, and removes only references containing `--threadforge-hook=antigravity`. Configuration writes are lock-protected and atomic. This telemetry path does not edit MCP trust, grant permissions, inject context, or return allow/deny decisions.
 

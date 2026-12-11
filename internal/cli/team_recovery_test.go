@@ -82,7 +82,7 @@ func TestTeamRecoverySnapshotVerifyAndStagedRestore(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := verifyRecoveryDirectory(restoreDirectory, "restore-1", "staged_restore"); err == nil ||
-		!strings.Contains(err.Error(), "only manifest.json and store.sqlite") {
+		!strings.Contains(err.Error(), "unsupported file") {
 		t.Fatalf("unexpected SQLite sidecar returned error=%v", err)
 	}
 	if err := os.Remove(sidecar); err != nil {
@@ -158,6 +158,195 @@ func TestTeamRecoverySnapshotVerifyAndStagedRestore(t *testing.T) {
 	if code := Run([]string{"team", "recovery", "verify", "--id", "snapshot-1"}, &stdout, &stderr); code == 0 ||
 		!strings.Contains(stderr.String(), "does not match its manifest") {
 		t.Fatalf("tampered snapshot verify code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+	}
+}
+
+func TestTeamRecoveryTraceOptInRoundTripsThroughStagingAndActivation(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("THREADFORGE_HOME", home)
+	databasePath := filepath.Join(home, "threadforge.sqlite")
+	tracePath := filepath.Join(home, "private", "events.jsonl")
+	t.Setenv("THREADFORGE_TRACE_FILE", tracePath)
+	if err := os.MkdirAll(filepath.Dir(tracePath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	privateTrace := []byte("{\"synthetic\":true,\"body\":\"private prompt fixture\"}\n")
+	if err := os.WriteFile(tracePath, privateTrace, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr bytes.Buffer
+	if code := Run([]string{"task", "create", "--id", "trace-recovery-task", "--project-id", "trace-recovery-project",
+		"--title", "Trace backup fixture", "--objective", "Keep database restore staged", "--criterion", "Trace backup stays local"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("seed task code=%d stderr=%q", code, stderr.String())
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	if code := Run([]string{"team", "recovery", "snapshot", "--id", "trace-excluded", "--db", databasePath}, &stdout, &stderr); code != 0 {
+		t.Fatalf("default snapshot code=%d stderr=%q", code, stderr.String())
+	}
+	var receipt map[string]any
+	if err := json.Unmarshal(stdout.Bytes(), &receipt); err != nil || receipt["trace_included"] != false {
+		t.Fatalf("default snapshot receipt=%#v decode error=%v", receipt, err)
+	}
+	if _, err := os.Stat(filepath.Join(home, "team-recovery", "snapshots", "trace-excluded", localRecoveryTrace)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("default snapshot unexpectedly copied raw traces, stat error=%v", err)
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	if code := Run([]string{"team", "recovery", "snapshot", "--id", "trace-snapshot", "--db", databasePath, "--include-traces"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("trace snapshot code=%d stderr=%q", code, stderr.String())
+	}
+	if bytes.Contains(stdout.Bytes(), []byte("private prompt fixture")) || bytes.Contains(stderr.Bytes(), []byte("private prompt fixture")) {
+		t.Fatal("trace snapshot command leaked trace contents")
+	}
+	if err := json.Unmarshal(stdout.Bytes(), &receipt); err != nil || receipt["trace_included"] != true || receipt["trace_size_bytes"] != float64(len(privateTrace)) {
+		t.Fatalf("trace snapshot receipt=%#v decode error=%v", receipt, err)
+	}
+	snapshotDirectory := filepath.Join(home, "team-recovery", "snapshots", "trace-snapshot")
+	if got := readFile(t, filepath.Join(snapshotDirectory, localRecoveryTrace)); !bytes.Equal(got, privateTrace) {
+		t.Fatalf("snapshot trace bytes differ: got %q", got)
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if code := Run([]string{"team", "recovery", "verify", "--id", "trace-snapshot"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("verify trace snapshot code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+	}
+	snapshotTrace := filepath.Join(snapshotDirectory, localRecoveryTrace)
+	if err := os.WriteFile(snapshotTrace, append(privateTrace, []byte("{\"tampered\":true}\n")...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if code := Run([]string{"team", "recovery", "verify", "--id", "trace-snapshot"}, &stdout, &stderr); code == 0 ||
+		!strings.Contains(stderr.String(), "trace digest or size") {
+		t.Fatalf("tampered trace verify code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+	}
+	if err := os.WriteFile(snapshotTrace, privateTrace, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	args := []string{"team", "recovery", "restore", "--snapshot-id", "trace-snapshot", "--restore-id", "trace-staged",
+		"--confirm-restore-id", "trace-staged", "--reason", "Recover local trace and store"}
+	stdout.Reset()
+	stderr.Reset()
+	if code := Run(args, &stdout, &stderr); code != 0 {
+		t.Fatalf("trace restore code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+	}
+	stagedDirectory := filepath.Join(home, "team-recovery", "restored", "trace-staged")
+	if got := readFile(t, filepath.Join(stagedDirectory, localRecoveryTrace)); !bytes.Equal(got, privateTrace) {
+		t.Fatalf("staged trace bytes differ: got %q", got)
+	}
+	if _, err := store.Open(filepath.Join(stagedDirectory, localRecoveryDB)); !errors.Is(err, store.ErrRecoveryStaged) {
+		t.Fatalf("trace staged database Open error=%v, want staged guard", err)
+	}
+	activateArgs := []string{"team", "recovery", "activate", "--restore-id", "trace-staged", "--activation-id", "trace-active",
+		"--confirm-activation-id", "trace-active", "--reason", "Review local trace recovery"}
+	stdout.Reset()
+	stderr.Reset()
+	if code := Run(activateArgs, &stdout, &stderr); code != 0 {
+		t.Fatalf("trace recovery activation code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+	}
+	activeDirectory := filepath.Join(home, "team-recovery", "restored", "trace-active")
+	activeTrace := filepath.Join(activeDirectory, localRecoveryTrace)
+	if got := readFile(t, activeTrace); !bytes.Equal(got, privateTrace) {
+		t.Fatalf("activated trace bytes differ: got %q", got)
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if code := Run([]string{"team", "recovery", "verify", "--id", "trace-active", "--kind", "restore"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("verify activated trace code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+	}
+	if err := os.WriteFile(activeTrace, append(privateTrace, []byte("{\"later\":true}\n")...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if code := Run([]string{"team", "recovery", "verify", "--id", "trace-active", "--kind", "restore"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("verify used activated trace code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+	}
+	if err := json.Unmarshal(stdout.Bytes(), &receipt); err != nil || receipt["status"] != "modified_since_activation" || receipt["trace_matches_manifest"] != false {
+		t.Fatalf("modified trace receipt=%#v decode error=%v", receipt, err)
+	}
+}
+
+func TestTeamRecoveryAcceptsExistingV1DatabaseOnlySnapshot(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("THREADFORGE_HOME", home)
+	databasePath := filepath.Join(home, "threadforge.sqlite")
+	var stdout, stderr bytes.Buffer
+	if code := Run([]string{"task", "create", "--id", "v1-recovery-task", "--project-id", "v1-recovery-project",
+		"--title", "Legacy snapshot fixture", "--objective", "Keep v1 recovery readable", "--criterion", "v1 snapshot verifies"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("seed task code=%d stderr=%q", code, stderr.String())
+	}
+	parent, final, err := localRecoveryPaths(home, "snapshots", "v1-snapshot")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stage, err := os.MkdirTemp(parent, ".v1-snapshot-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(stage)
+	if err := os.Chmod(stage, 0o700); err != nil && !errors.Is(err, os.ErrPermission) {
+		t.Fatal(err)
+	}
+	databaseStore, err := store.Open(databasePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	storePath := filepath.Join(stage, localRecoveryDB)
+	if err := createEmptyPrivateFile(storePath); err != nil {
+		t.Fatal(err)
+	}
+	if err := databaseStore.CreateLocalRecoverySnapshot(t.Context(), storePath); err != nil {
+		t.Fatal(err)
+	}
+	if err := databaseStore.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := syncRecoveryFile(storePath); err != nil {
+		t.Fatal(err)
+	}
+	info, err := store.InspectLocalRecoveryDatabase(t.Context(), storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacyManifest := struct {
+		SchemaVersion     string `json:"schema_version"`
+		Kind              string `json:"kind"`
+		ID                string `json:"id"`
+		CreatedAt         string `json:"created_at"`
+		StoreFile         string `json:"store_file"`
+		StoreUserVersion  int    `json:"store_user_version"`
+		StoreSizeBytes    int64  `json:"store_size_bytes"`
+		StoreSHA256       string `json:"store_sha256"`
+		ActivationAllowed bool   `json:"activation_allowed"`
+	}{localRecoverySchemaV1, "snapshot", "v1-snapshot", "2026-12-09T00:00:00Z", localRecoveryDB,
+		info.UserVersion, info.SizeBytes, info.SHA256, false}
+	legacyBytes, err := json.MarshalIndent(legacyManifest, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(stage, localRecoveryFile), append(legacyBytes, '\n'), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(stage, final); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := verifyRecoveryDirectory(final, "v1-snapshot", "snapshot"); err != nil {
+		t.Fatalf("verify v1 snapshot: %v", err)
+	}
+	stdout.Reset()
+	stderr.Reset()
+	args := []string{"team", "recovery", "restore", "--snapshot-id", "v1-snapshot", "--restore-id", "v1-staged",
+		"--confirm-restore-id", "v1-staged", "--reason", "Recover a prior database snapshot"}
+	if code := Run(args, &stdout, &stderr); code != 0 {
+		t.Fatalf("restore v1 snapshot code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+	}
+	if _, err := verifyRecoveryDirectory(filepath.Join(home, "team-recovery", "restored", "v1-staged"), "v1-staged", "staged_restore"); err != nil {
+		t.Fatalf("verify v1-derived staged restore: %v", err)
 	}
 }
 

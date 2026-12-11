@@ -8,7 +8,7 @@ const modelID = 'threadforge-command-code-fixture';
 const maxRequestBytes = 8 << 20;
 
 export async function runCommandCodeAgentMcpRead({
-  projectRoot, home, procedureID, expectedGuidance, isolatedEnvironment, runCLI,
+  projectRoot, home, procedureID, expectedGuidance, isolatedEnvironment, runCLI, applicabilityPaths = [],
 }) {
   let providerRequests = 0;
   let auxiliaryRequests = 0;
@@ -64,7 +64,7 @@ export async function runCommandCodeAgentMcpRead({
 
         const tools = collectTools(body.tools);
         for (const tool of tools) exposedTools.add(tool.name);
-        const call = makeProcedureCall(tools, procedureID);
+        const call = makeProcedureCall(tools, procedureID, applicabilityPaths);
         if (call) {
           if (toolCalls !== 0) {
             fixtureError ??= 'repeated_threadforge_procedure_tool_call';
@@ -220,26 +220,38 @@ function collectTools(value, depth = 0, result = [], seen = new Set()) {
   return result;
 }
 
-function makeProcedureCall(tools, procedureID) {
+export function makeProcedureCall(tools, procedureID, applicabilityPaths = []) {
   const direct = tools.find((tool) => /threadforge_procedure_get$/i.test(tool.name));
   if (direct) {
     const properties = direct.schema?.properties ?? {};
     const idField = ['procedure_id', 'procedureId', 'id'].find((field) => Object.hasOwn(properties, field)) ?? 'procedure_id';
-    return { functionName: direct.name, arguments: { [idField]: procedureID } };
+    const arguments_ = { [idField]: procedureID };
+    if (Object.hasOwn(properties, 'paths') && applicabilityPaths.length > 0) arguments_.paths = applicabilityPaths;
+    return { functionName: direct.name, arguments: arguments_ };
   }
 
   const generic = tools.find((tool) => /(?:call_mcp_tool|mcp_tool_call)$/i.test(tool.name));
   if (!generic) return undefined;
   const properties = generic.schema?.properties ?? {};
-  const args = {};
+  // Tool schemas come from the host MCP server. Map keeps remote property names
+  // as data; converting only after the allowlist checks avoids dynamic writes
+  // onto Object.prototype-sensitive properties.
+  const args = new Map();
+  let procedureIDIncluded = false;
   for (const field of Object.keys(properties)) {
-    if (/^(server|server_name)$/i.test(field)) args[field] = 'threadforge';
-    else if (/^(tool|tool_name)$/i.test(field)) args[field] = 'threadforge_procedure_get';
-    else if (/^(procedure_id|procedureId|id)$/i.test(field)) args[field] = procedureID;
-    else if (/^(arguments|params|parameters)$/i.test(field)) args[field] = { procedure_id: procedureID };
+    const normalized = field.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase();
+    if (/^(server|server_name)$/.test(normalized)) args.set(field, 'threadforge');
+    else if (/^(tool|tool_name)$/.test(normalized)) args.set(field, 'threadforge_procedure_get');
+    else if (/^(procedure_id|id)$/.test(normalized)) {
+      args.set(field, procedureID);
+      procedureIDIncluded = true;
+    } else if (/^(arguments|params|parameters)$/.test(normalized)) {
+      args.set(field, { procedure_id: procedureID, ...(applicabilityPaths.length > 0 ? { paths: applicabilityPaths } : {}) });
+      procedureIDIncluded = true;
+    }
   }
-  if (!Object.values(args).some((value) => value === procedureID)) return undefined;
-  return { functionName: generic.name, arguments: args };
+  if (!procedureIDIncluded) return undefined;
+  return { functionName: generic.name, arguments: Object.fromEntries(args) };
 }
 
 function isToolResultMessage(message) {

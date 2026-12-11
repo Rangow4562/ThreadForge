@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import {
   antigravityMemoryManagedMarker,
@@ -59,6 +60,27 @@ test('installs and removes user hooks while preserving MCP config and unrelated 
 
     assert.equal(await removeAntigravityHooks({ scope: 'user', homeDir: home }), 'removed');
     assert.deepEqual(JSON.parse(await readFile(file, 'utf8')), original);
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('default hook command resolves the adjacent source runner for development installs', async () => {
+  const home = await temporaryDirectory();
+  try {
+    assert.equal(await installAntigravityHooks({ scope: 'user', homeDir: home }), 'installed');
+    const installed = JSON.parse(await readFile(antigravityHooksConfigPath('user', home), 'utf8'));
+    const expectedHookPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../src/antigravity-hook.ts');
+    for (const event of events) {
+      const handlers = installed['threadforge-endpoint'][event];
+      const command = event === 'PostToolUse' ? handlers[0].hooks[0].command : handlers[0].command;
+      assert.ok(command.includes(process.execPath));
+      assert.ok(command.includes(expectedHookPath));
+      assert.ok(command.includes('--experimental-strip-types'));
+      assert.ok(command.includes(antigravityManagedMarker));
+      assert.ok(command.includes(`--hook-event=${event}`));
+    }
+    assert.equal(await removeAntigravityHooks({ scope: 'user', homeDir: home }), 'removed');
   } finally {
     await rm(home, { recursive: true, force: true });
   }

@@ -401,6 +401,48 @@ func TestProcedureValidateCommand(t *testing.T) {
 	}
 }
 
+func TestProcedureGuideRequiresMatchingApplicabilityContext(t *testing.T) {
+	var graph proceduregraph.Graph
+	if err := json.Unmarshal([]byte(approvedFixture), &graph); err != nil {
+		t.Fatal(err)
+	}
+	graph.Applicability.Modules = []string{"backend"}
+	encoded, err := json.Marshal(graph)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(t.TempDir(), "scoped-graph.json")
+	if err := os.WriteFile(file, encoded, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, test := range []struct {
+		name string
+		args []string
+		want int
+	}{
+		{name: "missing context", args: []string{"procedure", "guide", "--file", file, "--seed", "start"}, want: 1},
+		{name: "path mismatch", args: []string{"procedure", "guide", "--file", file, "--seed", "start", "--path", "docs/readme.md", "--module", "backend"}, want: 1},
+		{name: "module mismatch", args: []string{"procedure", "guide", "--file", file, "--seed", "start", "--path", "src/main.go", "--module", "frontend"}, want: 1},
+		{name: "matching context", args: []string{"procedure", "guide", "--file", file, "--seed", "start", "--path", "src/main.go", "--module", "backend"}},
+		{name: "unsafe path", args: []string{"procedure", "guide", "--file", file, "--seed", "start", "--path", "../secrets", "--module", "backend"}, want: 1},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			code := Run(test.args, &stdout, &stderr)
+			if code != test.want {
+				t.Fatalf("code=%d want=%d stdout=%q stderr=%q", code, test.want, stdout.String(), stderr.String())
+			}
+			if test.want != 0 && (stdout.Len() != 0 || !strings.Contains(stderr.String(), "guidance withheld")) {
+				t.Fatalf("mismatched scope returned guidance or lacked a diagnostic: stdout=%q stderr=%q", stdout.String(), stderr.String())
+			}
+			if test.want == 0 && !strings.Contains(stdout.String(), `"nodes"`) {
+				t.Fatalf("matching applicability context did not return bounded guidance: %s", stdout.String())
+			}
+		})
+	}
+}
+
 func TestInventoryScanCommandIsMetadataOnlyAndRequiresExplicitContentOptInElsewhere(t *testing.T) {
 	home := t.TempDir()
 	project := t.TempDir()
@@ -737,6 +779,18 @@ func TestTaskPlanGuardsDenyPlanOnlyAndOutOfScopeWritesWithoutGrantingPermission(
 		t.Fatalf("plan-only Codex shell command was not privately denied: code=%d stdout=%s stderr=%s",
 			code, codexPlanOnlyShellOutput, codexPlanOnlyShellError)
 	}
+	codexPlanOnlyBashInput := map[string]any{
+		"hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": projectRoot,
+		"tool_input": map[string]any{"command": "powershell.exe -NoProfile -Command Set-Content src/main.go private"},
+	}
+	code, codexPlanOnlyBashOutput, codexPlanOnlyBashError := runTaskPlanGuardTestHook(t, projectRoot,
+		"plan-gate-task", "plan-gate-project", "codex-cli", codexPlanOnlyBashInput)
+	if code != 0 || codexPlanOnlyBashError != "" ||
+		!strings.Contains(codexPlanOnlyBashOutput, "\"permissionDecision\": \"deny\"") ||
+		strings.Contains(codexPlanOnlyBashOutput, "src/main.go") || strings.Contains(codexPlanOnlyBashOutput, "private") {
+		t.Fatalf("plan-only Codex Bash command was not privately denied: code=%d stdout=%s stderr=%s",
+			code, codexPlanOnlyBashOutput, codexPlanOnlyBashError)
+	}
 	codexMalformedShellInput := map[string]any{
 		"hook_event_name": "PreToolUse", "tool_name": "exec_command", "cwd": projectRoot,
 		"tool_input": map[string]any{"cmd": " "},
@@ -834,6 +888,16 @@ func TestTaskPlanGuardsDenyPlanOnlyAndOutOfScopeWritesWithoutGrantingPermission(
 	if code != 0 || codexGovernedShellError != "" || strings.Contains(codexGovernedShellOutput, "permissionDecision") {
 		t.Fatalf("governed Codex shell command must return no opinion, not an allow: code=%d stdout=%s stderr=%s",
 			code, codexGovernedShellOutput, codexGovernedShellError)
+	}
+	codexGovernedBashInput := map[string]any{
+		"hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": projectRoot,
+		"tool_input": map[string]any{"command": "go test ./..."},
+	}
+	code, codexGovernedBashOutput, codexGovernedBashError := runTaskPlanGuardTestHook(t, projectRoot,
+		"plan-gate-task", "plan-gate-project", "codex-cli", codexGovernedBashInput)
+	if code != 0 || codexGovernedBashError != "" || strings.Contains(codexGovernedBashOutput, "permissionDecision") {
+		t.Fatalf("governed Codex Bash command must return no opinion, not an allow: code=%d stdout=%s stderr=%s",
+			code, codexGovernedBashOutput, codexGovernedBashError)
 	}
 	codexOutsideInput := map[string]any{
 		"hook_event_name": "PreToolUse", "tool_name": "apply_patch", "cwd": projectRoot,
@@ -4659,7 +4723,7 @@ func TestTraceCapturedProcedureCanBePublishedAndRetrievedAcrossHarnesses(t *test
 			"%s\n%s\n%s\n",
 			`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"opencode","version":"test"}}}`,
 			`{"jsonrpc":"2.0","method":"notifications/initialized"}`,
-			fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"tools/call","params":{"name":"threadforge_procedure_get","arguments":{"procedure_id":%q}}}`, requestID, draft.ID),
+			fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"tools/call","params":{"name":"threadforge_procedure_get","arguments":{"procedure_id":%q,"paths":["src/agent.go"]}}}`, requestID, draft.ID),
 		)
 		var output bytes.Buffer
 		if err := server.ServeStdio(context.Background(), strings.NewReader(input), &output); err != nil {
@@ -6962,6 +7026,16 @@ func TestMemoryLearnCanBindEvidenceToApplicableProjectFiles(t *testing.T) {
 	ignored := beacon.NewEvent(beacon.NewEventOptions{Action: "file.edited", Harness: beacon.HarnessInfo{Name: "codex"}})
 	ignored.File = &beacon.FileInfo{Path: filepath.Join(root, "docs", "unrelated.md")}
 	graph := proceduregraph.Graph{Applicability: proceduregraph.Applicability{Paths: []string{"src/**"}}}
+	for _, unsafePath := range []string{
+		filepath.FromSlash("other/../src/agent.go"),
+		filepath.Clean(root) + string(os.PathSeparator) + "other" + string(os.PathSeparator) + ".." + string(os.PathSeparator) + "src" + string(os.PathSeparator) + "agent.go",
+	} {
+		unsafeEvent := beacon.NewEvent(beacon.NewEventOptions{Action: "file.edited", Harness: beacon.HarnessInfo{Name: "codex"}})
+		unsafeEvent.File = &beacon.FileInfo{Path: unsafePath}
+		if _, err := learningSourceFingerprints(root, graph, []beacon.Event{unsafeEvent}); err == nil {
+			t.Errorf("source binding accepted parent traversal path %q", unsafePath)
+		}
+	}
 	fingerprints, err := learningSourceFingerprints(root, graph, []beacon.Event{event, ignored})
 	if err != nil || len(fingerprints) != 1 || fingerprints[0].Path != "src/agent.go" || !validLowerSHA256(fingerprints[0].SHA256) {
 		t.Fatalf("source fingerprints=%#v err=%v", fingerprints, err)
@@ -7360,14 +7434,28 @@ func TestMigrationSnapshotApplyIdempotencyReviewQueueAndRollback(t *testing.T) {
 
 type migrationProgressBarrierWriter struct{}
 
+const migrationCrashHelperExitCode = 86
+
 func (migrationProgressBarrierWriter) Write(data []byte) (int, error) {
 	if strings.Contains(string(data), "threadforge-migrate-progress staged=1 ") {
 		if _, err := fmt.Fprintln(os.Stdout, "MIGRATION_PROGRESS_READY"); err != nil {
 			return 0, err
 		}
-		select {}
+		os.Exit(migrationCrashHelperExitCode)
 	}
 	return len(data), nil
+}
+
+func waitForMigrationCrashHelperExit(t *testing.T, command *exec.Cmd) {
+	t.Helper()
+	if err := command.Wait(); err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) && exitErr.ExitCode() == migrationCrashHelperExitCode {
+			return
+		}
+		t.Fatalf("migration crash helper exited unexpectedly: %v", err)
+	}
+	t.Fatalf("migration crash helper exited normally; want exit code %d", migrationCrashHelperExitCode)
 }
 
 func TestMigrateApplyCLICrashChild(t *testing.T) {
@@ -7382,7 +7470,7 @@ func TestMigrateApplyCLICrashChild(t *testing.T) {
 	os.Exit(code)
 }
 
-func TestMigrateApplyProcessKillRollsBackThroughCLI(t *testing.T) {
+func TestMigrateApplyProcessExitRollsBackThroughCLI(t *testing.T) {
 	dataRoot := t.TempDir()
 	t.Setenv("THREADFORGE_HOME", dataRoot)
 	sourceRoot := t.TempDir()
@@ -7469,13 +7557,7 @@ func TestMigrateApplyProcessKillRollsBackThroughCLI(t *testing.T) {
 		_ = command.Wait()
 		t.Fatalf("migration CLI did not reach its staged-row crash point; stderr=%s", childStderr.String())
 	}
-	if err := command.Process.Kill(); err != nil {
-		_ = command.Wait()
-		t.Fatalf("kill migration CLI during open transaction: %v", err)
-	}
-	if err := command.Wait(); err == nil {
-		t.Fatal("migration CLI was expected to terminate by process kill")
-	}
+	waitForMigrationCrashHelperExit(t, command)
 
 	database, err := store.Open(databasePath)
 	if err != nil {

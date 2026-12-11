@@ -76,6 +76,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - name: Download the exact tag candidate bundle
+        id: candidate
         shell: bash
         env:
           RELEASE_TAG: ${{ steps.resolve.outputs.tag }}
@@ -83,28 +84,19 @@ jobs:
           SOURCE_COMMIT: ${{ steps.resolve.outputs.source_commit }}
         run: |
           set -euo pipefail
-          candidate_runs="$(gh run list \
+          resolution="$(python scripts/resolve_published_release_candidate.py \
             --repo "$GITHUB_REPOSITORY" \
-            --workflow threadforge-tests.yml \
-            --commit "$SOURCE_COMMIT" \
-            --event push \
-            --limit 100 \
-            --json databaseId,headSha,headBranch,event,status,conclusion,createdAt)"
-          candidate_run_id="$(jq -r \
-            --arg tag "$RELEASE_TAG" \
-            --arg sha "$SOURCE_COMMIT" \
-            'map(select(.headBranch == $tag and .headSha == $sha and .event == "push" and .status == "completed" and .conclusion == "success")) | sort_by(.createdAt) | last | .databaseId // ""' \
-            <<< "$candidate_runs")"
-          if [[ ! "$candidate_run_id" =~ ^[0-9]+$ ]]; then
-            echo "No successful candidate workflow run exists for the exact release tag and commit." >&2
-            exit 1
-          fi
-          candidate_dir="$RUNNER_TEMP/threadforge-release-candidate"
-          mkdir "$candidate_dir"
-          gh run download "$candidate_run_id" \
-            --repo "$GITHUB_REPOSITORY" \
-            --name "threadforge-release-candidate-$RELEASE_VERSION" \
-            --dir "$candidate_dir"
+            --tag "$RELEASE_TAG" \
+            --version "$RELEASE_VERSION" \
+            --source-commit "$SOURCE_COMMIT" \
+            --output-root "$RUNNER_TEMP")"
+          candidate_dir="$(jq -er '.directory | select(type == "string" and length > 0)' <<< "$resolution")"
+          candidate_source="$(jq -er '.source | select(. == "actions-artifact" or . == "published-release-assets")' <<< "$resolution")"
+          {
+            echo "directory=$candidate_dir"
+            echo "source=$candidate_source"
+          } >> "$GITHUB_OUTPUT"
+          echo "Candidate verification input: $candidate_source" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Verify published assets against candidate provenance
         shell: bash
@@ -112,7 +104,8 @@ jobs:
           RELEASE_TAG: ${{ steps.resolve.outputs.tag }}
           RELEASE_VERSION: ${{ steps.resolve.outputs.version }}
           SOURCE_COMMIT: ${{ steps.resolve.outputs.source_commit }}
-          CANDIDATE_DIR: ${{ runner.temp }}/threadforge-release-candidate
+          CANDIDATE_DIR: ${{ steps.candidate.outputs.directory }}
+          CANDIDATE_SOURCE: ${{ steps.candidate.outputs.source }}
         run: |
           set -euo pipefail
           report="$RUNNER_TEMP/threadforge-published-release-verification.json"
@@ -123,6 +116,8 @@ jobs:
             --repo "$GITHUB_REPOSITORY" > "$report"
           {
             echo "# Published release verification: $RELEASE_TAG"
+            echo
+            echo "Candidate verification input: $CANDIDATE_SOURCE"
             echo
             cat "$report"
           } >> "$GITHUB_STEP_SUMMARY"

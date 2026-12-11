@@ -754,6 +754,9 @@ func TestCodeQLScansSupportedLanguagesWithLeastPrivilegeAndReleaseGating(t *test
 				workflowYAMLScalar(with, "queries") != "+security-extended" {
 				t.Error("CodeQL init must analyze the selected language with extended security queries")
 			}
+			if workflowYAMLScalar(with, "config-file") != "./.github/codeql/codeql-config.yml" {
+				t.Error("CodeQL init must use the repository's narrowly scoped generated-diagram exclusion")
+			}
 		}
 		if strings.HasPrefix(uses, "github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3") {
 			analyzeFound = true
@@ -765,6 +768,16 @@ func TestCodeQLScansSupportedLanguagesWithLeastPrivilegeAndReleaseGating(t *test
 	}
 	if !initFound || !analyzeFound {
 		t.Errorf("CodeQL init/analyze actions missing: init=%t analyze=%t", initFound, analyzeFound)
+	}
+	configData := readRepositoryDocument(t, filepath.Join("..", "..", ".github", "codeql", "codeql-config.yml"))
+	var config yaml.Node
+	if err := yaml.Unmarshal(configData, &config); err != nil {
+		t.Fatalf("parse CodeQL configuration: %v", err)
+	}
+	ignoredPaths := workflowYAMLValue(config.Content[0], "paths-ignore")
+	if ignoredPaths == nil || ignoredPaths.Kind != yaml.SequenceNode || len(ignoredPaths.Content) != 1 ||
+		ignoredPaths.Content[0].Value != "docs/diagrams/**/*.html" {
+		t.Errorf("CodeQL may ignore only generated diagram HTML, got %v", ignoredPaths)
 	}
 
 	for _, jobName := range []string{"python-license-evidence", "release-candidate", "browser-extension-candidate", "engineering-runtime-sbom"} {

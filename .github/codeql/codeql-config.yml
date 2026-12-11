@@ -1,0 +1,3 @@
+name: Threadforge CodeQL configuration
+paths-ignore:
+  - docs/diagrams/**/*.html

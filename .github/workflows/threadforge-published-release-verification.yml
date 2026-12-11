@@ -84,42 +84,14 @@ jobs:
           SOURCE_COMMIT: ${{ steps.resolve.outputs.source_commit }}
         run: |
           set -euo pipefail
-          candidate_runs="$(gh run list \
+          resolution="$(python scripts/resolve_published_release_candidate.py \
             --repo "$GITHUB_REPOSITORY" \
-            --workflow threadforge-tests.yml \
-            --commit "$SOURCE_COMMIT" \
-            --event push \
-            --limit 100 \
-            --json databaseId,headSha,headBranch,event,status,conclusion,createdAt)"
-          candidate_run_id="$(jq -r \
-            --arg tag "$RELEASE_TAG" \
-            --arg sha "$SOURCE_COMMIT" \
-            'map(select(.headBranch == $tag and .headSha == $sha and .event == "push" and .status == "completed" and .conclusion == "success")) | sort_by(.createdAt) | last | .databaseId // ""' \
-            <<< "$candidate_runs")"
-          if [[ ! "$candidate_run_id" =~ ^[0-9]+$ ]]; then
-            echo "No successful candidate workflow run exists for the exact release tag and commit." >&2
-            exit 1
-          fi
-          artifact_dir="$RUNNER_TEMP/threadforge-release-candidate-artifact"
-          mkdir "$artifact_dir"
-          if gh run download "$candidate_run_id" \
-            --repo "$GITHUB_REPOSITORY" \
-            --name "threadforge-release-candidate-$RELEASE_VERSION" \
-            --dir "$artifact_dir"; then
-            candidate_dir="$artifact_dir"
-            candidate_source="actions-artifact"
-          else
-            candidate_dir="$RUNNER_TEMP/threadforge-published-release-assets"
-            mkdir "$candidate_dir"
-            echo "Candidate Actions artifact unavailable; verifying published assets directly against the tag and provenance attestations."
-            if ! gh release download "$RELEASE_TAG" \
-              --repo "$GITHUB_REPOSITORY" \
-              --dir "$candidate_dir"; then
-              echo "Exact candidate artifact and published release assets are unavailable; no release comparison was completed." >&2
-              exit 1
-            fi
-            candidate_source="published-release-assets"
-          fi
+            --tag "$RELEASE_TAG" \
+            --version "$RELEASE_VERSION" \
+            --source-commit "$SOURCE_COMMIT" \
+            --output-root "$RUNNER_TEMP")"
+          candidate_dir="$(jq -er '.directory | select(type == "string" and length > 0)' <<< "$resolution")"
+          candidate_source="$(jq -er '.source | select(. == "actions-artifact" or . == "published-release-assets")' <<< "$resolution")"
           {
             echo "directory=$candidate_dir"
             echo "source=$candidate_source"

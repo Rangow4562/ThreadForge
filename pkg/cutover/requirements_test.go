@@ -311,8 +311,8 @@ func TestReleaseCandidateWorkflowCannotPublishPublicReleases(t *testing.T) {
 	sbomActions := 0
 	browserSBOMActions := 0
 	uploadActions := 0
-	var inspect func(*yaml.Node)
-	inspect = func(node *yaml.Node) {
+	var inspect func(*yaml.Node, string)
+	inspect = func(node *yaml.Node, currentJob string) {
 		if node == nil {
 			return
 		}
@@ -320,8 +320,17 @@ func TestReleaseCandidateWorkflowCannotPublishPublicReleases(t *testing.T) {
 			for index := 0; index+1 < len(node.Content); index += 2 {
 				key, value := node.Content[index].Value, node.Content[index+1]
 				switch key {
+				case "jobs":
+					if value.Kind == yaml.MappingNode {
+						for jobIndex := 0; jobIndex+1 < len(value.Content); jobIndex += 2 {
+							inspect(value.Content[jobIndex+1], value.Content[jobIndex].Value)
+						}
+					}
+					continue
 				case "permissions":
-					inspectWorkflowPermissions(t, value)
+					if currentJob != "codeql" {
+						inspectWorkflowPermissions(t, value)
+					}
 				case "uses":
 					action := strings.ToLower(value.Value)
 					if strings.Contains(action, "release") {
@@ -356,15 +365,15 @@ func TestReleaseCandidateWorkflowCannotPublishPublicReleases(t *testing.T) {
 				if strings.Contains(strings.ToLower(value.Value), "${{ secrets.") {
 					t.Error("release-candidate workflow must not consume publisher secrets")
 				}
-				inspect(value)
+				inspect(value, currentJob)
 			}
 			return
 		}
 		for _, child := range node.Content {
-			inspect(child)
+			inspect(child, currentJob)
 		}
 	}
-	inspect(root)
+	inspect(root, "")
 	if sbomActions != 5 {
 		t.Errorf(
 			"expected five non-publishing SBOM action configurations (three existing plus two browser targets), got %d",
@@ -656,11 +665,16 @@ func TestRequiredCIGateIncludesFullPythonOptionalExtrasMatrix(t *testing.T) {
 		t.Fatal("Required CI gate must declare its dependencies")
 	}
 	gateNeedsExtras := false
+	gateNeedsCodeQL := false
 	for _, item := range needs.Content {
 		gateNeedsExtras = gateNeedsExtras || item.Value == "python-all-extras"
+		gateNeedsCodeQL = gateNeedsCodeQL || item.Value == "codeql"
 	}
 	if !gateNeedsExtras {
 		t.Error("Required CI gate must depend on the Python all-extras job")
+	}
+	if !gateNeedsCodeQL {
+		t.Error("Required CI gate must depend on CodeQL security analysis")
 	}
 	gateSteps := workflowYAMLValue(gate, "steps")
 	if gateSteps == nil || gateSteps.Kind != yaml.SequenceNode || len(gateSteps.Content) == 0 {
@@ -670,9 +684,101 @@ func TestRequiredCIGateIncludesFullPythonOptionalExtrasMatrix(t *testing.T) {
 	if !strings.Contains(workflowYAMLScalar(env, "PYTHON_EXTRAS_RESULT"), "needs.python-all-extras.result") {
 		t.Error("Required CI gate must consume the all-extras job result")
 	}
+	if !strings.Contains(workflowYAMLScalar(env, "CODEQL_RESULT"), "needs.codeql.result") {
+		t.Error("Required CI gate must consume the CodeQL result")
+	}
 	run := workflowYAMLScalar(gateSteps.Content[0], "run")
 	if !strings.Contains(run, `"$python_extras_result" != "success"`) {
 		t.Error("Required CI gate must fail when the all-extras job does not succeed")
+	}
+	if !strings.Contains(run, `"$codeql_result" != "success"`) {
+		t.Error("Required CI gate must fail when CodeQL does not succeed")
+	}
+}
+
+func TestCodeQLScansSupportedLanguagesWithLeastPrivilegeAndReleaseGating(t *testing.T) {
+	data := readRepositoryDocument(t, filepath.Join("..", "..", ".github", "workflows", "threadforge-tests.yml"))
+	var document yaml.Node
+	if err := yaml.Unmarshal(data, &document); err != nil {
+		t.Fatalf("parse Threadforge test workflow: %v", err)
+	}
+	jobs := workflowYAMLValue(document.Content[0], "jobs")
+	codeql := workflowYAMLValue(jobs, "codeql")
+	if codeql == nil {
+		t.Fatal("CodeQL security analysis job is missing")
+	}
+	permissions := workflowYAMLValue(codeql, "permissions")
+	if workflowYAMLScalar(permissions, "contents") != "read" ||
+		workflowYAMLScalar(permissions, "actions") != "read" ||
+		workflowYAMLScalar(permissions, "security-events") != "write" {
+		t.Errorf("unexpected CodeQL job permissions: %v", permissions)
+	}
+
+	strategy := workflowYAMLValue(codeql, "strategy")
+	matrix := workflowYAMLValue(strategy, "matrix")
+	include := workflowYAMLValue(matrix, "include")
+	if include == nil || include.Kind != yaml.SequenceNode {
+		t.Fatal("CodeQL language matrix is missing")
+	}
+	languages := make(map[string]string)
+	for _, item := range include.Content {
+		languages[workflowYAMLScalar(item, "language")] = workflowYAMLScalar(item, "build-mode")
+	}
+	wantLanguages := map[string]string{
+		"actions":               "none",
+		"go":                    "autobuild",
+		"javascript-typescript": "none",
+		"python":                "none",
+	}
+	if len(languages) != len(wantLanguages) {
+		t.Errorf("CodeQL language count = %d, want %d", len(languages), len(wantLanguages))
+	}
+	for language, buildMode := range wantLanguages {
+		if languages[language] != buildMode {
+			t.Errorf("CodeQL build mode for %q = %q, want %q", language, languages[language], buildMode)
+		}
+	}
+
+	steps := workflowYAMLValue(codeql, "steps")
+	if steps == nil || steps.Kind != yaml.SequenceNode {
+		t.Fatal("CodeQL job steps are missing")
+	}
+	initFound, analyzeFound := false, false
+	for _, step := range steps.Content {
+		uses := workflowYAMLScalar(step, "uses")
+		if strings.HasPrefix(uses, "github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3") {
+			initFound = true
+			with := workflowYAMLValue(step, "with")
+			if workflowYAMLScalar(with, "languages") != "${{ matrix.language }}" ||
+				workflowYAMLScalar(with, "build-mode") != "${{ matrix.build-mode }}" ||
+				workflowYAMLScalar(with, "queries") != "+security-extended" {
+				t.Error("CodeQL init must analyze the selected language with extended security queries")
+			}
+		}
+		if strings.HasPrefix(uses, "github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3") {
+			analyzeFound = true
+			with := workflowYAMLValue(step, "with")
+			if workflowYAMLScalar(with, "upload") == "" || !strings.Contains(workflowYAMLScalar(with, "upload"), "'never'") {
+				t.Error("CodeQL must avoid SARIF upload from forked pull requests")
+			}
+		}
+	}
+	if !initFound || !analyzeFound {
+		t.Errorf("CodeQL init/analyze actions missing: init=%t analyze=%t", initFound, analyzeFound)
+	}
+
+	for _, jobName := range []string{"python-license-evidence", "release-candidate", "browser-extension-candidate", "engineering-runtime-sbom"} {
+		job := workflowYAMLValue(jobs, jobName)
+		needs := workflowYAMLValue(job, "needs")
+		found := false
+		if needs != nil && needs.Kind == yaml.SequenceNode {
+			for _, need := range needs.Content {
+				found = found || need.Value == "codeql"
+			}
+		}
+		if !found {
+			t.Errorf("release/evidence job %q must wait for CodeQL", jobName)
+		}
 	}
 }
 

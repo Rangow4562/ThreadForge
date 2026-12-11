@@ -639,8 +639,14 @@ function isRecord(value: unknown): value is JsonObject { return typeof value ===
 function isCode(error: unknown, code: string): boolean { return typeof error === 'object' && error !== null && 'code' in error && (error as { code?: unknown }).code === code; }
 function sameFile(a: Stats, b: Stats | null): boolean { return b !== null && a.dev === b.dev && a.ino === b.ino && a.size === b.size && a.mtimeMs === b.mtimeMs; }
 function samePath(left: string, right: string): boolean {
-  const a = path.resolve(left).replace(/[\\/]+$/, ''); const b = path.resolve(right).replace(/[\\/]+$/, '');
+  const a = stripTrailingSeparators(path.resolve(left)); const b = stripTrailingSeparators(path.resolve(right));
   return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
+}
+function stripTrailingSeparators(value: string): string {
+  const rootLength = path.parse(value).root.length;
+  let end = value.length;
+  while (end > rootLength && (value[end - 1] === '/' || value[end - 1] === '\\')) end--;
+  return value.slice(0, end);
 }
 function isWithin(root: string, value: string): boolean {
   const relative = path.relative(root, value);

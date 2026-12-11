@@ -19,6 +19,7 @@ import (
 )
 
 const maxContinuityPage = 200
+const maxTaskResumeEntries = 100
 
 type ContinuityTaskCounts struct {
 	Total      int `json:"total"`
@@ -767,7 +768,7 @@ func (s *Store) ListSessions(ctx context.Context, taskID string) ([]continuity.S
 // TaskResumeContext returns one consistent read snapshot for explicit cross-session
 // continuity. It never writes task/session state or grants execution authority.
 func (s *Store) TaskResumeContext(ctx context.Context, taskID, sessionID string, maxEntries int) (continuity.TaskResumeContext, error) {
-	if strings.TrimSpace(taskID) == "" || maxEntries < 1 || maxEntries > 100 {
+	if strings.TrimSpace(taskID) == "" || maxEntries < 1 || maxEntries > maxTaskResumeEntries {
 		return continuity.TaskResumeContext{}, errors.New("task_id is required and max_entries must be 1-100")
 	}
 	var snapshot continuity.TaskResumeContext
@@ -784,7 +785,7 @@ func (s *Store) TaskResumeContext(ctx context.Context, taskID, sessionID string,
 // are never automatically selected. The count and resulting snapshot share one
 // database transaction so a concurrent task mutation cannot change the selection.
 func (s *Store) DiscoverTaskResumeContext(ctx context.Context, projectID string, maxEntries int) (continuity.TaskResumeDiscovery, error) {
-	if strings.TrimSpace(projectID) == "" || len(projectID) > 256 || maxEntries < 1 || maxEntries > 100 {
+	if strings.TrimSpace(projectID) == "" || len(projectID) > 256 || maxEntries < 1 || maxEntries > maxTaskResumeEntries {
 		return continuity.TaskResumeDiscovery{}, errors.New("project_id is required, project_id cannot exceed 256 characters, and max_entries must be 1-100")
 	}
 	discovery := continuity.TaskResumeDiscovery{
@@ -948,6 +949,9 @@ func latestTaskSession(ctx context.Context, tx *sql.Tx, taskID string) (continui
 }
 
 func taskResumeEntries(ctx context.Context, tx *sql.Tx, taskID, sessionID string, limit int) ([]continuity.Entry, bool, error) {
+	if limit < 1 || limit > maxTaskResumeEntries {
+		return nil, false, errors.New("max_entries must be 1-100")
+	}
 	rows, err := tx.QueryContext(ctx,
 		`SELECT entry_json FROM continuity_entries
 		 WHERE task_id = ? AND (COALESCE(session_id, '') = '' OR COALESCE(session_id, '') = ?)
@@ -956,7 +960,7 @@ func taskResumeEntries(ctx context.Context, tx *sql.Tx, taskID, sessionID string
 		return nil, false, err
 	}
 	defer rows.Close()
-	result := make([]continuity.Entry, 0, limit+1)
+	result := make([]continuity.Entry, 0, maxTaskResumeEntries+1)
 	for rows.Next() {
 		var payload string
 		if err := rows.Scan(&payload); err != nil {

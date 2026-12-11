@@ -1,9 +1,10 @@
 import { constants } from 'node:fs';
-import { lstat, mkdir, open, readFile, realpath, rename, unlink } from 'node:fs/promises';
+import { lstat, mkdir, open, realpath, rename, unlink } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import { kimiCodeManagedMarker } from './kimi-code-hook.ts';
+import { readBoundedRegularFileNoFollow } from './safe-file-read.ts';
 
 export type KimiCodeHookChange = 'installed' | 'updated' | 'unchanged' | 'removed' | 'absent';
 export interface KimiCodeHookOptions {
@@ -165,8 +166,14 @@ async function readConfig(configPath: string): Promise<{ text: string; snapshot:
     const info = await lstat(configPath);
     if (!info.isFile() || info.isSymbolicLink()) throw new Error('Kimi Code config.toml must be a regular file');
     if (info.size > maxConfigBytes) throw new Error('Kimi Code config.toml exceeds the local size limit');
-    const bytes = await readFile(configPath);
-    const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+    const bounded = await readBoundedRegularFileNoFollow(
+      configPath,
+      maxConfigBytes,
+      'Kimi Code config.toml',
+      'Kimi Code config.toml exceeds the local size limit',
+    );
+    if (!bounded) return { text: '', snapshot: {} };
+    const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bounded.bytes);
     return { text, snapshot: { identity: { dev: info.dev, ino: info.ino, mode: info.mode, size: info.size, mtimeMs: info.mtimeMs } } };
   } catch (error) {
     if (isCode(error, 'ENOENT')) return { text: '', snapshot: {} };

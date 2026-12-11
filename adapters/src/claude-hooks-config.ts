@@ -1,7 +1,8 @@
 import { constants } from 'node:fs';
-import { lstat, mkdir, open, readFile, realpath, rename, unlink } from 'node:fs/promises';
+import { lstat, mkdir, open, realpath, rename, unlink } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
+import { readBoundedRegularFileNoFollow } from './safe-file-read.ts';
 
 export const claudeManagedMarker = '--threadforge-hook=claude';
 export const claudeMemoryManagedMarker = '--threadforge-memory=claude-v1';
@@ -205,15 +206,15 @@ async function mutateClaudeSettings(projectRoot: string, mutate: (settings: Reco
 
 async function readSettings(filePath: string): Promise<RecordValue> {
   try {
-    const stat = await lstat(filePath);
-    if (!stat.isFile() || stat.isSymbolicLink()) throw new Error('Claude settings must be a regular file');
-    if (stat.size > maxSettingsBytes) throw new Error('Claude settings exceed the local size limit');
-    const text = (await readFile(filePath, 'utf8')).replace(/^\uFEFF/, '');
+    const snapshot = await readBoundedRegularFileNoFollow(
+      filePath, maxSettingsBytes, 'Claude settings', 'Claude settings exceed the local size limit',
+    );
+    if (!snapshot) return {};
+    const text = snapshot.bytes.toString('utf8').replace(/^\uFEFF/, '');
     const value: unknown = JSON.parse(text);
     if (!isRecord(value)) throw new Error('settings root must be an object');
     return value;
   } catch (error) {
-    if (isCode(error, 'ENOENT')) return {};
     if (error instanceof Error && error.message.startsWith('Claude settings')) throw error;
     throw new Error('Claude project settings are invalid strict JSON; no changes were made');
   }

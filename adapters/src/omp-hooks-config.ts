@@ -4,6 +4,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import { ompExtensionTemplateMarker, ompManagedMarker } from './omp-extension.ts';
+import { readBoundedRegularFileNoFollow } from './safe-file-read.ts';
 
 export type OmpHookScope = 'user' | 'project';
 export type OmpHookChange = 'installed' | 'updated' | 'unchanged' | 'removed' | 'absent';
@@ -166,9 +167,14 @@ async function readExtension(file: string): Promise<{ content: string; snapshot:
     const info = await lstat(file);
     if (!info.isFile() || info.isSymbolicLink()) throw new Error('Oh My Pi extension must be a regular file and not a symbolic link');
     if (info.size > maxExtensionBytes) throw new Error('Oh My Pi extension exceeds the local size limit');
-    const bytes = await readFile(file);
-    if (bytes.byteLength > maxExtensionBytes) throw new Error('Oh My Pi extension exceeds the local size limit');
-    const content = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    const bounded = await readBoundedRegularFileNoFollow(
+      file,
+      maxExtensionBytes,
+      'Oh My Pi extension',
+      'Oh My Pi extension exceeds the local size limit',
+    );
+    if (!bounded) return { content: '', snapshot: { content: '' } };
+    const content = new TextDecoder('utf-8', { fatal: true }).decode(bounded.bytes);
     return {
       content,
       snapshot: { content, identity: { dev: info.dev, ino: info.ino, mode: info.mode, size: info.size, mtimeMs: info.mtimeMs } },

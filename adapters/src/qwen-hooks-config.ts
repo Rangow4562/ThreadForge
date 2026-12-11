@@ -1,10 +1,11 @@
 import { constants } from 'node:fs';
-import { lstat, mkdir, open, readFile, realpath, rename, unlink } from 'node:fs/promises';
+import { lstat, mkdir, open, realpath, rename, unlink } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import { managedMcpArgument } from './mcp-contract.ts';
 import { qwenManagedMarker } from './qwen-hook.ts';
+import { readBoundedRegularFileNoFollow } from './safe-file-read.ts';
 
 export const qwenMemoryManagedMarker = '--threadforge-memory=qwen-v1';
 const qwenMemoryRunnerMarker = '--threadforge-managed-qwen-memory=v1';
@@ -404,8 +405,14 @@ async function readSettings(filePath: string): Promise<{ value: JsonObject; snap
     const stat = await lstat(filePath);
     if (!stat.isFile() || stat.isSymbolicLink()) throw new Error('Qwen settings file must be regular and not a symbolic link');
     if (stat.size > maxSettingsBytes) throw new Error('Qwen settings exceed the local size limit');
-    const bytes = await readFile(filePath);
-    const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes).replace(/^\uFEFF/, '');
+    const bounded = await readBoundedRegularFileNoFollow(
+      filePath,
+      maxSettingsBytes,
+      'Qwen settings',
+      'Qwen settings exceed the local size limit',
+    );
+    if (!bounded) return { value: {}, snapshot: {} };
+    const text = new TextDecoder('utf-8', { fatal: true }).decode(bounded.bytes).replace(/^\uFEFF/, '');
     const value: unknown = JSON.parse(text);
     if (!isRecord(value)) throw new Error('Qwen settings root must be an object');
     return { value, snapshot: { identity: { dev: stat.dev, ino: stat.ino, mode: stat.mode, size: stat.size, mtimeMs: stat.mtimeMs } } };

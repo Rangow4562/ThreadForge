@@ -1,11 +1,12 @@
 import { constants, type Stats } from 'node:fs';
 import { randomUUID } from 'node:crypto';
-import { lstat, mkdir, open, readFile, realpath, rename, unlink } from 'node:fs/promises';
+import { lstat, mkdir, open, realpath, rename, unlink } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { isSameRealPathWithoutLinks } from './path-safety.ts';
 import { resolveAdapterCLIEntry } from './adapter-cli-entry.ts';
 import { devinHookEvents, devinManagedMarker, type DevinHookEvent } from './devin-hook.ts';
+import { readBoundedRegularFileNoFollow } from './safe-file-read.ts';
 
 export type DevinHookScope = 'user' | 'project';
 export type DevinHookChange = 'installed' | 'updated' | 'unchanged' | 'removed' | 'absent';
@@ -261,15 +262,13 @@ async function readConfig(filePath: string): Promise<{ value: JsonObject; snapsh
     const before = await lstat(filePath);
     if (!before.isFile() || before.isSymbolicLink()) throw new Error('Devin hooks config must be a regular file');
     if (before.size > maxConfigBytes) throw new Error('Devin hooks config exceeds the local size limit');
-    const bytes = await readFile(filePath);
-    const after = await lstat(filePath);
-    if (!sameIdentity(identityOf(before), identityOf(after)) || bytes.byteLength !== after.size) {
-      throw new Error('Devin hooks config changed while being read; no changes were made');
-    }
+    const bounded = await readBoundedRegularFileNoFollow(filePath, maxConfigBytes, 'Devin hooks config');
+    if (!bounded) return { value: {}, snapshot: { content: '' } };
+    const bytes = bounded.bytes;
     const content = new TextDecoder('utf-8', { fatal: true }).decode(bytes).replace(/^\uFEFF/, '');
     const parsed: unknown = JSON.parse(content);
     if (!isRecord(parsed)) throw new Error('Devin hooks config root must be an object');
-    return { value: parsed, snapshot: { content, identity: identityOf(after) } };
+    return { value: parsed, snapshot: { content, identity: identityOf(before) } };
   } catch (error) {
     if (isCode(error, 'ENOENT')) return { value: {}, snapshot: { content: '' } };
     if (error instanceof Error && error.message.startsWith('Devin hooks config')) throw error;
@@ -310,8 +309,9 @@ async function verifySnapshot(filePath: string, snapshot: Snapshot): Promise<voi
   if (!info || !info.isFile() || info.isSymbolicLink() || !sameIdentity(snapshot.identity, identityOf(info))) {
     throw new Error('Devin hooks config changed while being updated; no changes were made');
   }
-  const content = await readFile(filePath);
-  if (content.byteLength !== Buffer.byteLength(snapshot.content, 'utf8') || content.toString('utf8') !== snapshot.content) {
+  const content = await readBoundedRegularFileNoFollow(filePath, maxConfigBytes, 'Devin hooks config');
+  if (!content || content.bytes.byteLength !== Buffer.byteLength(snapshot.content, 'utf8') ||
+      content.bytes.toString('utf8') !== snapshot.content) {
     throw new Error('Devin hooks config changed while being updated; no changes were made');
   }
 }

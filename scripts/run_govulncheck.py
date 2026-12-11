@@ -3,12 +3,14 @@
 
 from __future__ import annotations
 
+import re
 import subprocess
 import sys
 import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import TextIO
+from urllib.parse import urlsplit
 
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
@@ -44,9 +46,26 @@ def is_retryable_database_fetch_failure(output: str) -> bool:
         return False
 
     fetch_output = "\n".join(fetch_lines)
-    return "https://vuln.go.dev/" in fetch_output and any(
-        marker in fetch_output for marker in RETRYABLE_NETWORK_MARKERS
-    )
+    if not any(
+        _is_vulnerability_database_url(match.group(0))
+        for match in re.finditer(r"https?://[^\s\"'<>]+", fetch_output, re.IGNORECASE)
+    ):
+        return False
+    return any(marker in fetch_output for marker in RETRYABLE_NETWORK_MARKERS)
+
+
+def _is_vulnerability_database_url(candidate: str) -> bool:
+    try:
+        parsed = urlsplit(candidate)
+        return (
+            parsed.scheme.lower() == "https"
+            and parsed.hostname == "vuln.go.dev"
+            and parsed.username is None
+            and parsed.password is None
+            and parsed.port in (None, 443)
+        )
+    except ValueError:
+        return False
 
 
 def _write_result(result: subprocess.CompletedProcess[str], stdout: TextIO, stderr: TextIO) -> None:

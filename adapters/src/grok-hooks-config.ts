@@ -1,9 +1,10 @@
 import { constants } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
-import { lstat, mkdir, open, readFile, realpath, rename, unlink } from 'node:fs/promises';
+import { lstat, mkdir, open, realpath, rename, unlink } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { grokHookActions, grokManagedMarker } from './grok-hook.ts';
+import { readBoundedRegularFileNoFollow } from './safe-file-read.ts';
 
 export type GrokHookScope = 'user' | 'project';
 export type GrokHookChange = 'installed' | 'updated' | 'unchanged' | 'removed' | 'absent';
@@ -186,8 +187,14 @@ async function readConfig(file: string): Promise<{ value?: JsonObject; bytes?: B
     const info = await lstat(file);
     if (!info.isFile() || info.isSymbolicLink()) throw new Error('Grok Threadforge hook config must be a regular non-symlink file');
     if (info.size > maxConfigBytes) throw new Error('Grok Threadforge hook config exceeds the size limit');
-    const bytes = await readFile(file);
-    if (bytes.byteLength > maxConfigBytes) throw new Error('Grok Threadforge hook config exceeds the size limit');
+    const bounded = await readBoundedRegularFileNoFollow(
+      file,
+      maxConfigBytes,
+      'Grok Threadforge hook config',
+      'Grok Threadforge hook config exceeds the size limit',
+    );
+    if (!bounded) return {};
+    const bytes = bounded.bytes;
     const value: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
     if (!isRecord(value)) throw new Error('Grok hook config root must be an object');
     return { value, bytes, snapshot: { dev: info.dev, ino: info.ino, mode: info.mode, size: info.size, mtimeMs: info.mtimeMs, hash: sha256(bytes.toString('base64')) } };
@@ -228,8 +235,11 @@ async function assertUnchanged(file: string, snapshot: Snapshot | undefined): Pr
     if (info) throw new Error('Grok hook config appeared during update');
     return;
   }
-  if (!info || !info.isFile() || info.isSymbolicLink() || info.dev !== snapshot.dev || info.ino !== snapshot.ino ||
-      info.size !== snapshot.size || info.mtimeMs !== snapshot.mtimeMs || sha256((await readFile(file)).toString('base64')) !== snapshot.hash) {
+  const content = info?.isFile() && !info.isSymbolicLink()
+    ? await readBoundedRegularFileNoFollow(file, maxConfigBytes, 'Grok Threadforge hook config')
+    : undefined;
+  if (!info || !content || info.dev !== snapshot.dev || info.ino !== snapshot.ino ||
+      info.size !== snapshot.size || info.mtimeMs !== snapshot.mtimeMs || sha256(content.bytes.toString('base64')) !== snapshot.hash) {
     throw new Error('Grok hook config changed during update');
   }
 }

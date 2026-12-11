@@ -1,9 +1,10 @@
 import { constants } from 'node:fs';
-import { lstat, mkdir, open, readFile, realpath, rename, unlink } from 'node:fs/promises';
+import { lstat, mkdir, open, realpath, rename, unlink } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import { kiroHookEvents, kiroManagedMarker, type KiroHookEvent } from './kiro-hook.ts';
+import { readBoundedRegularFileNoFollow } from './safe-file-read.ts';
 
 export type KiroHookScope = 'user' | 'project';
 export type KiroHookChange = 'installed' | 'updated' | 'unchanged' | 'removed' | 'absent';
@@ -162,9 +163,14 @@ async function readHooksFile(file: string): Promise<{ value: HooksFile; snapshot
     const info = await lstat(file);
     if (!info.isFile() || info.isSymbolicLink()) throw new Error('Kiro Threadforge hook file must be regular and not a symbolic link');
     if (info.size > maxConfigBytes) throw new Error('Kiro hook file exceeds the local size limit');
-    const bytes = await readFile(file);
-    if (bytes.byteLength > maxConfigBytes) throw new Error('Kiro hook file exceeds the local size limit');
-    const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes).replace(/^\uFEFF/, '');
+    const bounded = await readBoundedRegularFileNoFollow(
+      file,
+      maxConfigBytes,
+      'Kiro hook file',
+      'Kiro hook file exceeds the local size limit',
+    );
+    if (!bounded) return { value: { version: 'v1', hooks: [] }, snapshot: {} };
+    const text = new TextDecoder('utf-8', { fatal: true }).decode(bounded.bytes).replace(/^\uFEFF/, '');
     const value: unknown = JSON.parse(text);
     if (!isRecord(value) || value.version !== 'v1' || !Array.isArray(value.hooks) || Object.keys(value).some((key) => key !== 'version' && key !== 'hooks')) {
       throw new Error('Kiro hook file must use the documented v1 {version,hooks} structure; no changes were made');

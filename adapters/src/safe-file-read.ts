@@ -16,6 +16,18 @@ export async function readBoundedRegularFileNoFollow(
     throw new RangeError('bounded file read limit must be an integer between 0 and 16 MiB');
   }
 
+  let beforeOpen: Stats;
+  try {
+    beforeOpen = await lstat(filePath);
+  } catch (error) {
+    if (isCode(error, 'ENOENT')) return undefined;
+    throw new Error(`${label} could not be inspected safely`);
+  }
+  if (!beforeOpen.isFile() || beforeOpen.isSymbolicLink()) {
+    throw new Error(`${label} must be a regular file, not a symbolic link`);
+  }
+  if (beforeOpen.size > maxBytes) throw new Error(sizeError);
+
   let handle: FileHandle | undefined;
   try {
     try {
@@ -30,6 +42,9 @@ export async function readBoundedRegularFileNoFollow(
 
     const opened = await handle.stat();
     if (!opened.isFile()) throw new Error(`${label} must be a regular file, not a symbolic link`);
+    if (fileIdentity(opened) !== fileIdentity(beforeOpen)) {
+      throw new Error(`${label} changed before it was read`);
+    }
     if (opened.size > maxBytes) throw new Error(sizeError);
 
     const expectedIdentity = fileIdentity(opened);

@@ -1,8 +1,9 @@
-import { lstat, open } from 'node:fs/promises';
+import { lstat } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { resolveThreadforgeTracePath } from './openclaw-otel.ts';
 import { scanLocalOtelEventLog } from './local-otel-status.ts';
+import { readBoundedRegularFileNoFollow } from './safe-file-read.ts';
 
 const defaultEndpoint = 'http://127.0.0.1:4318';
 const maxSettingsBytes = 2 << 20;
@@ -164,7 +165,6 @@ export function parseVSCodeOtelDuration(value: string): number {
 }
 
 async function readVSCodeSettings(filePath: string, issues: Set<string>): Promise<{ inspected: boolean; missing: boolean; settings: Record<string, unknown> }> {
-  let handle;
   try {
     const pathInfo = await lstat(filePath);
     if (pathInfo.isSymbolicLink() || !pathInfo.isFile()) {
@@ -175,17 +175,15 @@ async function readVSCodeSettings(filePath: string, issues: Set<string>): Promis
       issues.add('settings_oversized');
       return { inspected: false, missing: false, settings: {} };
     }
-    handle = await open(filePath, 'r');
-    const info = await handle.stat();
-    const afterOpen = await lstat(filePath);
-    if (afterOpen.isSymbolicLink() || !afterOpen.isFile() || info.size > maxSettingsBytes) {
-      issues.add('settings_changed_or_symlinked');
-      return { inspected: false, missing: false, settings: {} };
-    }
-    const bytes = Buffer.alloc(info.size);
-    const { bytesRead } = await handle.read(bytes, 0, bytes.length, 0);
+    const bounded = await readBoundedRegularFileNoFollow(
+      filePath,
+      maxSettingsBytes,
+      'VS Code settings',
+      'VS Code settings exceed the local size limit',
+    );
+    if (!bounded) return { inspected: false, missing: true, settings: {} };
     let text: string;
-    try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, bytesRead)); }
+    try { text = new TextDecoder('utf-8', { fatal: true }).decode(bounded.bytes); }
     catch {
       issues.add('settings_invalid_utf8');
       return { inspected: false, missing: false, settings: {} };
@@ -200,10 +198,16 @@ async function readVSCodeSettings(filePath: string, issues: Set<string>): Promis
     }
   } catch (error) {
     if (isCode(error, 'ENOENT')) return { inspected: false, missing: true, settings: {} };
+    if (error instanceof Error && error.message === 'VS Code settings exceed the local size limit') {
+      issues.add('settings_oversized');
+      return { inspected: false, missing: false, settings: {} };
+    }
+    if (error instanceof Error && error.message.startsWith('VS Code settings changed')) {
+      issues.add('settings_changed_or_symlinked');
+      return { inspected: false, missing: false, settings: {} };
+    }
     issues.add('settings_unreadable');
     return { inspected: false, missing: false, settings: {} };
-  } finally {
-    await handle?.close();
   }
 }
 

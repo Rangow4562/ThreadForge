@@ -1294,7 +1294,7 @@ jobs:
           name: threadforge-release-candidate-${{ steps.release.outputs.version }}
           path: dist/
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 90
 
   license-review-index:
     name: Verify candidate and publish human license-review evidence

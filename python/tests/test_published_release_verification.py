@@ -359,3 +359,29 @@ def test_rejects_link_in_downloaded_asset_directory(tmp_path, monkeypatch):
             repository="example/threadforge",
             run=run_with_link,
         )
+
+
+def test_candidate_bundle_retention_covers_delayed_post_publication_verification():
+    workflow_path = SCRIPT_PATH.parents[1] / ".github" / "workflows" / "threadforge-tests.yml"
+    workflow = workflow_path.read_text(encoding="utf-8")
+    marker = "      - name: Upload complete release-candidate bundle\n"
+    assert marker in workflow
+    upload = workflow.split(marker, 1)[1].split("\n  license-review-index:\n", 1)[0]
+
+    assert "name: threadforge-release-candidate-${{ steps.release.outputs.version }}" in upload
+    assert "retention-days: 90" in upload
+
+
+def test_post_publication_workflow_verifies_release_assets_when_candidate_artifact_is_unavailable():
+    workflow_path = SCRIPT_PATH.parents[1] / ".github" / "workflows" / "threadforge-published-release-verification.yml"
+    workflow = workflow_path.read_text(encoding="utf-8")
+    download_step = workflow.split("      - name: Download the exact tag candidate bundle\n", 1)[1].split(
+        "\n      - name: Verify published assets against candidate provenance", 1
+    )[0]
+    verify_step = workflow.split("      - name: Verify published assets against candidate provenance\n", 1)[1]
+
+    assert 'if gh run download "$candidate_run_id"' in download_step
+    assert 'gh release download "$RELEASE_TAG"' in download_step
+    assert 'candidate_source="published-release-assets"' in download_step
+    assert '--bundle-dir "$CANDIDATE_DIR"' in verify_step
+    assert "CANDIDATE_DIR: ${{ steps.candidate.outputs.directory }}" in verify_step

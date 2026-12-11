@@ -802,8 +802,7 @@ func TestPublishedReleaseVerificationWorkflowIsReadOnly(t *testing.T) {
 	}
 	usesCount := 0
 	verifyCommandFound := false
-	candidateLookupFound := false
-	candidateDownloadFound := false
+	candidateResolverFound := false
 	verifierUsesCandidateBundle := false
 	var inspect func(*yaml.Node)
 	inspect = func(node *yaml.Node) {
@@ -827,20 +826,13 @@ func TestPublishedReleaseVerificationWorkflowIsReadOnly(t *testing.T) {
 					}
 				case "run":
 					script := strings.ToLower(value.Value)
-					if strings.Contains(script, "gh run list") &&
-						strings.Contains(script, "--workflow threadforge-tests.yml") &&
-						strings.Contains(script, "--commit \"$source_commit\"") &&
-						strings.Contains(script, "--event push") &&
-						strings.Contains(script, ".event == \"push\"") &&
-						strings.Contains(script, ".status == \"completed\"") &&
-						strings.Contains(script, ".conclusion == \"success\"") &&
-						strings.Contains(script, ".headbranch == $tag") &&
-						strings.Contains(script, ".headsha == $sha") {
-						candidateLookupFound = true
-					}
-					if strings.Contains(script, "gh run download \"$candidate_run_id\"") &&
-						strings.Contains(script, "threadforge-release-candidate-$release_version") {
-						candidateDownloadFound = true
+					if strings.Contains(script, "scripts/resolve_published_release_candidate.py") &&
+						strings.Contains(script, "--repo \"$github_repository\"") &&
+						strings.Contains(script, "--tag \"$release_tag\"") &&
+						strings.Contains(script, "--version \"$release_version\"") &&
+						strings.Contains(script, "--source-commit \"$source_commit\"") &&
+						strings.Contains(script, "--output-root \"$runner_temp\"") {
+						candidateResolverFound = true
 					}
 					if strings.Contains(script, "scripts/verify_published_release.py") {
 						verifyCommandFound = true
@@ -868,11 +860,36 @@ func TestPublishedReleaseVerificationWorkflowIsReadOnly(t *testing.T) {
 		}
 	}
 	inspect(root)
+	resolverData := readRepositoryDocument(t, filepath.Join("..", "..", "scripts", "resolve_published_release_candidate.py"))
+	resolver := strings.Join(strings.Fields(strings.ToLower(string(resolverData))), " ")
+	for _, required := range []string{
+		`item.get("headbranch") != tag`,
+		`item.get("headsha") != source_commit`,
+		`item.get("event") != "push"`,
+		`item.get("status") != "completed"`,
+		`item.get("conclusion") != "success"`,
+		`gh, "run", "download",`,
+		`"release", "download", tag`,
+		`"source": "actions-artifact"`,
+		`"source": "published-release-assets"`,
+	} {
+		if !strings.Contains(resolver, required) {
+			t.Errorf("candidate resolver must preserve exact tag-run, artifact, and published-asset binding %q", required)
+		}
+	}
+	for _, forbidden := range []string{
+		`"release", "create"`, `"release", "upload"`, `"release", "edit"`, `"release", "delete"`,
+		`"--method", "post"`, `"--method", "patch"`, `"--method", "put"`, `"--method", "delete"`,
+	} {
+		if strings.Contains(resolver, forbidden) {
+			t.Errorf("candidate resolver must not mutate GitHub state (found %q)", forbidden)
+		}
+	}
 	if usesCount != 2 {
 		t.Errorf("expected only checkout and Python setup actions, got %d actions", usesCount)
 	}
-	if !candidateLookupFound || !candidateDownloadFound || !verifierUsesCandidateBundle || !verifyCommandFound {
-		t.Error("workflow must select the exact successful tag candidate run, download its complete bundle, and verify it against the published assets")
+	if !candidateResolverFound || !verifierUsesCandidateBundle || !verifyCommandFound {
+		t.Error("workflow must resolve a tag-bound candidate bundle, pass it to the provenance verifier, and compare published assets")
 	}
 }
 

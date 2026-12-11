@@ -233,22 +233,25 @@ export function makeProcedureCall(tools, procedureID, applicabilityPaths = []) {
   const generic = tools.find((tool) => /(?:call_mcp_tool|mcp_tool_call)$/i.test(tool.name));
   if (!generic) return undefined;
   const properties = generic.schema?.properties ?? {};
-  const args = {};
+  // Tool schemas come from the host MCP server. Map keeps remote property names
+  // as data; converting only after the allowlist checks avoids dynamic writes
+  // onto Object.prototype-sensitive properties.
+  const args = new Map();
   let procedureIDIncluded = false;
   for (const field of Object.keys(properties)) {
     const normalized = field.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase();
-    if (/^(server|server_name)$/.test(normalized)) args[field] = 'threadforge';
-    else if (/^(tool|tool_name)$/.test(normalized)) args[field] = 'threadforge_procedure_get';
+    if (/^(server|server_name)$/.test(normalized)) args.set(field, 'threadforge');
+    else if (/^(tool|tool_name)$/.test(normalized)) args.set(field, 'threadforge_procedure_get');
     else if (/^(procedure_id|id)$/.test(normalized)) {
-      args[field] = procedureID;
+      args.set(field, procedureID);
       procedureIDIncluded = true;
     } else if (/^(arguments|params|parameters)$/.test(normalized)) {
-      args[field] = { procedure_id: procedureID, ...(applicabilityPaths.length > 0 ? { paths: applicabilityPaths } : {}) };
+      args.set(field, { procedure_id: procedureID, ...(applicabilityPaths.length > 0 ? { paths: applicabilityPaths } : {}) });
       procedureIDIncluded = true;
     }
   }
   if (!procedureIDIncluded) return undefined;
-  return { functionName: generic.name, arguments: args };
+  return { functionName: generic.name, arguments: Object.fromEntries(args) };
 }
 
 function isToolResultMessage(message) {

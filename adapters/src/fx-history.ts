@@ -6,6 +6,7 @@ import path from 'node:path';
 import { TextDecoder } from 'node:util';
 import { assertLoopbackEndpoint, emitEvents, type ThreadforgeEvent } from './emit.ts';
 import { isSameRealPathWithoutLinks, isWithinRealPaths } from './path-safety.ts';
+import { readBoundedRegularFileNoFollow } from './safe-file-read.ts';
 
 const cursorVersion = 1;
 const cursorName = 'fx-session-cursor.v1.json';
@@ -1050,17 +1051,12 @@ async function withStateLock<T>(statePath: string, action: () => Promise<T>): Pr
 async function readState(statePath: string): Promise<CursorState> {
   const empty: CursorState = { schema_version: 'threadforge.fx-session-cursor.v1', version: cursorVersion, sessions: {} };
   await verifyStateParent(statePath, false);
-  const info = await lstat(statePath).catch((error: unknown) => isCode(error, 'ENOENT') ? null : Promise.reject(error));
-  if (!info) return empty;
-  if (!info.isFile() || info.isSymbolicLink() || info.size > maxCursorBytes) throw new Error('fx history cursor must be a bounded regular file');
-  let handle;
+  const snapshot = await readBoundedRegularFileNoFollow(
+    statePath, maxCursorBytes, 'fx history cursor', 'fx cursor exceeds local size limit',
+  );
+  if (!snapshot) return empty;
   try {
-    handle = await open(statePath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
-    const opened = await handle.stat();
-    if (!sameFile(info, opened)) throw new Error('fx cursor changed before read');
-    const bytes = await handle.readFile();
-    if (bytes.byteLength > maxCursorBytes) throw new Error('fx cursor exceeds local size limit');
-    const parsed = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)) as unknown;
+    const parsed = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(snapshot.bytes)) as unknown;
     if (!isRecord(parsed) || parsed.schema_version !== empty.schema_version || parsed.version !== cursorVersion || !isRecord(parsed.sessions)) {
       throw new Error('fx history cursor has an unsupported schema; inspect it before retrying');
     }
@@ -1083,7 +1079,7 @@ async function readState(statePath: string): Promise<CursorState> {
   } catch (error) {
     if (error instanceof Error && error.message.startsWith('fx history cursor')) throw error;
     throw new Error('fx history cursor is malformed or unreadable');
-  } finally { await handle?.close().catch(() => {}); }
+  }
 }
 
 async function verifyStateParent(statePath: string, create: boolean): Promise<void> {

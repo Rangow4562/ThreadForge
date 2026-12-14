@@ -4,6 +4,7 @@ import { lstat, mkdir, open, realpath, rename, unlink } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { runBoundedCommand } from './bounded-command.ts';
+import { readBoundedRegularFileNoFollow } from './safe-file-read.ts';
 import { isWithinRealPaths } from './path-safety.ts';
 import { TextDecoder } from 'node:util';
 import { emitEvents, type ThreadforgeEvent } from './emit.ts';
@@ -511,19 +512,12 @@ async function withStateLock<T>(statePath: string, action: () => Promise<T>): Pr
 async function readState(statePath: string): Promise<CursorState> {
   const empty: CursorState = { schema_version: 'threadforge.opencode-history-cursor.v1', version: stateVersion, sessions: {} };
   await verifyStateParent(statePath, false);
-  const info = await lstat(statePath).catch((error: unknown) => {
-    if (isCode(error, 'ENOENT')) return null;
-    throw new Error('unable to inspect OpenCode history cursor');
-  });
-  if (!info) return empty;
-  if (!info.isFile() || info.isSymbolicLink() || info.size > maxStateBytes) throw new Error('OpenCode history cursor must be a bounded regular file');
-  let handle;
+  const snapshot = await readBoundedRegularFileNoFollow(
+    statePath, maxStateBytes, 'OpenCode history cursor', 'OpenCode history cursor must be a bounded regular file',
+  );
+  if (!snapshot) return empty;
   try {
-    handle = await open(statePath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
-    const opened = await handle.stat();
-    if (opened.dev !== info.dev || opened.ino !== info.ino) throw new Error('OpenCode cursor changed before read');
-    const bytes = await handle.readFile();
-    const parsed = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)) as unknown;
+    const parsed = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(snapshot.bytes)) as unknown;
     if (!isRecord(parsed) || parsed.schema_version !== empty.schema_version || parsed.version !== stateVersion || !isRecord(parsed.sessions)) {
       throw new Error('OpenCode history cursor has an unsupported schema; inspect it before retrying');
     }
@@ -543,7 +537,7 @@ async function readState(statePath: string): Promise<CursorState> {
   } catch (error) {
     if (error instanceof Error && error.message.startsWith('OpenCode history cursor')) throw error;
     throw new Error('OpenCode history cursor is malformed or unreadable');
-  } finally { await handle?.close().catch(() => {}); }
+  }
 }
 
 async function verifyStateParent(statePath: string, create: boolean): Promise<void> {

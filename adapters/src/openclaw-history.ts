@@ -6,6 +6,7 @@ import path from 'node:path';
 import { TextDecoder } from 'node:util';
 import { runBoundedCommand } from './bounded-command.ts';
 import { emitEvents, type ThreadforgeEvent } from './emit.ts';
+import { readBoundedRegularFileNoFollow } from './safe-file-read.ts';
 
 const stateVersion = 1;
 const stateFileName = 'openclaw-history.v1.json';
@@ -420,19 +421,12 @@ async function withStateLock<T>(statePath: string, action: () => Promise<T>): Pr
 
 async function readState(statePath: string): Promise<CursorState> {
   const empty: CursorState = { schema_version: 'threadforge.openclaw-history-cursor.v1', version: stateVersion, sessions: {} };
-  const info = await lstat(statePath).catch((error: unknown) => {
-    if (isCode(error, 'ENOENT')) return null;
-    throw new Error('unable to inspect OpenClaw history cursor');
-  });
-  if (!info) return empty;
-  if (!info.isFile() || info.isSymbolicLink() || info.size > maxStateBytes) throw new Error('OpenClaw history cursor must be a bounded regular file');
-  let handle;
+  const snapshot = await readBoundedRegularFileNoFollow(
+    statePath, maxStateBytes, 'OpenClaw history cursor', 'OpenClaw history cursor must be a bounded regular file',
+  );
+  if (!snapshot) return empty;
   try {
-    handle = await open(statePath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
-    const opened = await handle.stat();
-    if (opened.dev !== info.dev || opened.ino !== info.ino) throw new Error('OpenClaw cursor changed before read');
-    const bytes = await handle.readFile();
-    const parsed = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)) as unknown;
+    const parsed = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(snapshot.bytes)) as unknown;
     if (!isRecord(parsed) || parsed.schema_version !== empty.schema_version || parsed.version !== stateVersion || !isRecord(parsed.sessions)) {
       throw new Error('OpenClaw history cursor has an unsupported schema; inspect it before retrying');
     }
@@ -447,7 +441,7 @@ async function readState(statePath: string): Promise<CursorState> {
   } catch (error) {
     if (error instanceof Error && error.message.startsWith('OpenClaw history cursor')) throw error;
     throw new Error('OpenClaw history cursor is malformed or unreadable');
-  } finally { await handle?.close().catch(() => {}); }
+  }
 }
 
 async function writeState(statePath: string, state: CursorState): Promise<void> {

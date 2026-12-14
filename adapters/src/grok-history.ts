@@ -4,6 +4,7 @@ import { lstat, mkdir, open, readdir, realpath, rename, unlink } from 'node:fs/p
 import os from 'node:os';
 import path from 'node:path';
 import { isSameRealPathWithoutLinks, isWithinRealPaths } from './path-safety.ts';
+import { readBoundedRegularFileNoFollow } from './safe-file-read.ts';
 import { assertLoopbackEndpoint, emitEvents, type ThreadforgeEvent } from './emit.ts';
 
 const stateVersion = 2;
@@ -742,17 +743,12 @@ async function withStateLock<T>(statePath: string, action: () => Promise<T>): Pr
 }
 async function readState(statePath: string): Promise<CursorState> {
   const empty: CursorState = { schema_version: 'threadforge.grok-history-cursor.v2', version: stateVersion, sessions: {} };
-  const info = await lstat(statePath).catch((error: unknown) => isCode(error, 'ENOENT') ? null : Promise.reject(error));
-  if (!info) return empty;
-  if (!info.isFile() || info.isSymbolicLink() || info.size > maxStateBytes) throw new Error('Grok history cursor must be a bounded regular file');
-  let handle;
+  const snapshot = await readBoundedRegularFileNoFollow(
+    statePath, maxStateBytes, 'Grok history cursor', 'Grok history cursor exceeds the size limit',
+  );
+  if (!snapshot) return empty;
   try {
-    handle = await open(statePath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
-    const opened = await handle.stat();
-    if (!sameFile(info, opened)) throw new Error('Grok history cursor changed before read');
-    const bytes = await handle.readFile();
-    if (bytes.byteLength > maxStateBytes) throw new Error('Grok history cursor exceeds the size limit');
-    const value: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+    const value: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(snapshot.bytes));
     if (!isRecord(value) || value.schema_version !== empty.schema_version || value.version !== stateVersion || !isRecord(value.sessions)) {
       throw new Error('Grok history cursor has an unsupported schema');
     }
@@ -767,7 +763,7 @@ async function readState(statePath: string): Promise<CursorState> {
   } catch (error) {
     if (error instanceof Error && error.message.startsWith('Grok history cursor')) throw error;
     throw new Error('Grok history cursor is malformed or unreadable');
-  } finally { await handle?.close().catch(() => {}); }
+  }
 }
 async function writeState(statePath: string, state: CursorState): Promise<void> {
   await ensurePrivateDirectory(path.dirname(statePath));

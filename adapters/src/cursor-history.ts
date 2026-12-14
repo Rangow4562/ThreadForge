@@ -7,6 +7,7 @@ import { TextDecoder } from 'node:util';
 import { assertLoopbackEndpoint, emitEvents, type ThreadforgeEvent } from './emit.ts';
 import { resolveCursorGlobalDatabase, scanCursorComposers, type CursorComposerSnapshot } from './cursor-composer.ts';
 import { areSameRealPathsWithoutLinks, isSameRealPathWithoutLinks, isWithinRealPaths } from './path-safety.ts';
+import { readBoundedRegularFileNoFollow } from './safe-file-read.ts';
 
 const stateVersion = 1;
 const stateFileName = 'cursor-transcripts.v1.json';
@@ -961,17 +962,12 @@ async function withStateLock<T>(statePath: string, action: () => Promise<T>): Pr
 async function readState(statePath: string): Promise<CursorState> {
   const empty: CursorState = { schema_version: 'threadforge.cursor-transcript-cursor.v1', version: stateVersion, files: {}, composers: {} };
   await verifyStateParent(statePath, false);
-  const info = await lstat(statePath).catch((error: unknown) => isCode(error, 'ENOENT') ? null : Promise.reject(error));
-  if (!info) return empty;
-  if (!info.isFile() || info.isSymbolicLink() || info.size > maxStateBytes) throw new Error('Cursor transcript cursor must be a bounded regular file');
-  let handle;
+  const snapshot = await readBoundedRegularFileNoFollow(
+    statePath, maxStateBytes, 'Cursor transcript cursor', 'Cursor transcript cursor exceeds the local size limit',
+  );
+  if (!snapshot) return empty;
   try {
-    handle = await open(statePath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
-    const opened = await handle.stat();
-    if (opened.dev !== info.dev || opened.ino !== info.ino) throw new Error('Cursor transcript cursor changed before read');
-    const bytes = await handle.readFile();
-    if (bytes.byteLength > maxStateBytes) throw new Error('Cursor transcript cursor exceeds the local size limit');
-    const decoded = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)) as unknown;
+    const decoded = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(snapshot.bytes)) as unknown;
     if (!isRecord(decoded) || decoded.schema_version !== empty.schema_version || decoded.version !== stateVersion || !isRecord(decoded.files) ||
         (decoded.composers !== undefined && !isRecord(decoded.composers))) {
       throw new Error('Cursor transcript cursor has an unsupported schema; inspect it before retrying');
@@ -1002,7 +998,7 @@ async function readState(statePath: string): Promise<CursorState> {
   } catch (error) {
     if (error instanceof Error && error.message.startsWith('Cursor transcript cursor')) throw error;
     throw new Error('Cursor transcript cursor is malformed or unreadable');
-  } finally { await handle?.close().catch(() => {}); }
+  }
 }
 
 async function verifyStateParent(statePath: string, create: boolean): Promise<void> {

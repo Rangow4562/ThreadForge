@@ -6,6 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isSameRealPathWithoutLinks } from './path-safety.ts';
 import { senpiExtensionTemplateMarker, senpiManagedMarker } from './senpi-extension.ts';
+import { readBoundedRegularFileNoFollow } from './safe-file-read.ts';
 
 export type SenpiScope = 'user' | 'project';
 export type SenpiExtensionChange = 'installed' | 'updated' | 'unchanged' | 'removed' | 'absent';
@@ -228,7 +229,14 @@ async function readExtension(file: string): Promise<{ content: string; snapshot:
     const before = await lstat(file);
     if (!before.isFile() || before.isSymbolicLink()) throw new Error('Senpi extension must be a regular file and not a symbolic link');
     if (before.size > maxExtensionBytes) throw new Error('Senpi extension exceeds the local size limit');
-    const bytes = await readFile(file);
+    const bounded = await readBoundedRegularFileNoFollow(
+      file,
+      maxExtensionBytes,
+      'Senpi extension',
+      'Senpi extension exceeds the local size limit',
+    );
+    if (!bounded) return { content: '', snapshot: { content: '' } };
+    const bytes = bounded.bytes;
     const after = await lstat(file);
     if (!sameIdentity(identityOf(before), identityOf(after)) || bytes.byteLength !== after.size) {
       throw new Error('Senpi extension changed while being read; no changes were made');
@@ -300,8 +308,9 @@ async function verifySnapshot(file: string, snapshot: Snapshot): Promise<void> {
   if (!info || !info.isFile() || info.isSymbolicLink() || !sameIdentity(snapshot.identity, identityOf(info))) {
     throw new Error('Senpi extension changed during update; no changes were made');
   }
-  const content = await readFile(file);
-  if (content.byteLength !== Buffer.byteLength(snapshot.content, 'utf8') || content.toString('utf8') !== snapshot.content) {
+  const content = await readBoundedRegularFileNoFollow(file, maxExtensionBytes, 'Senpi extension');
+  if (!content || content.bytes.byteLength !== Buffer.byteLength(snapshot.content, 'utf8') ||
+      content.bytes.toString('utf8') !== snapshot.content) {
     throw new Error('Senpi extension changed during update; no changes were made');
   }
 }

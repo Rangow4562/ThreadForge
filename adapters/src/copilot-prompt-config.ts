@@ -174,6 +174,7 @@ async function readOptionalRegularFile(filePath: string, byteLimit: number): Pro
     byteLimit,
     'Copilot prompt target',
     'existing Copilot prompt exceeds the 256 KiB local limit',
+    info,
   );
   return bounded?.bytes;
 }

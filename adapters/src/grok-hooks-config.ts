@@ -192,6 +192,7 @@ async function readConfig(file: string): Promise<{ value?: JsonObject; bytes?: B
       maxConfigBytes,
       'Grok Threadforge hook config',
       'Grok Threadforge hook config exceeds the size limit',
+      info,
     );
     if (!bounded) return {};
     const bytes = bounded.bytes;
@@ -236,7 +237,7 @@ async function assertUnchanged(file: string, snapshot: Snapshot | undefined): Pr
     return;
   }
   const content = info?.isFile() && !info.isSymbolicLink()
-    ? await readBoundedRegularFileNoFollow(file, maxConfigBytes, 'Grok Threadforge hook config')
+    ? await readBoundedRegularFileNoFollow(file, maxConfigBytes, 'Grok Threadforge hook config', undefined, info)
     : undefined;
   if (!info || !content || info.dev !== snapshot.dev || info.ino !== snapshot.ino ||
       info.size !== snapshot.size || info.mtimeMs !== snapshot.mtimeMs || sha256(content.bytes.toString('base64')) !== snapshot.hash) {

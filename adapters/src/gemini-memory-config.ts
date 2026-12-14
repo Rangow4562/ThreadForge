@@ -142,6 +142,7 @@ async function readSettings(filePath: string): Promise<JsonObject> {
       maxSettingsBytes,
       'Gemini settings',
       'Gemini settings exceed the local size limit',
+      stat,
     );
     if (!bounded) return {};
     const parsed: unknown = JSON.parse(bounded.bytes.toString('utf8').replace(/^\uFEFF/, ''));

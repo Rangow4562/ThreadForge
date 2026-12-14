@@ -410,6 +410,7 @@ async function readSettings(filePath: string): Promise<{ value: JsonObject; snap
       maxSettingsBytes,
       'Qwen settings',
       'Qwen settings exceed the local size limit',
+      stat,
     );
     if (!bounded) return { value: {}, snapshot: {} };
     const text = new TextDecoder('utf-8', { fatal: true }).decode(bounded.bytes).replace(/^\uFEFF/, '');

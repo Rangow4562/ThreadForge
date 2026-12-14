@@ -138,6 +138,7 @@ async function readJson(filePath: string, label: string): Promise<JsonObject> {
       maxSettingsBytes,
       label,
       `${label} exceeds the local size limit`,
+      stat,
     );
     if (!bounded) return {};
     const value: unknown = JSON.parse(bounded.bytes.toString('utf8').replace(/^\uFEFF/, ''));

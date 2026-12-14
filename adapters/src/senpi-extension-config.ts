@@ -234,6 +234,7 @@ async function readExtension(file: string): Promise<{ content: string; snapshot:
       maxExtensionBytes,
       'Senpi extension',
       'Senpi extension exceeds the local size limit',
+      before,
     );
     if (!bounded) return { content: '', snapshot: { content: '' } };
     const bytes = bounded.bytes;
@@ -308,7 +309,7 @@ async function verifySnapshot(file: string, snapshot: Snapshot): Promise<void> {
   if (!info || !info.isFile() || info.isSymbolicLink() || !sameIdentity(snapshot.identity, identityOf(info))) {
     throw new Error('Senpi extension changed during update; no changes were made');
   }
-  const content = await readBoundedRegularFileNoFollow(file, maxExtensionBytes, 'Senpi extension');
+  const content = await readBoundedRegularFileNoFollow(file, maxExtensionBytes, 'Senpi extension', undefined, info);
   if (!content || content.bytes.byteLength !== Buffer.byteLength(snapshot.content, 'utf8') ||
       content.bytes.toString('utf8') !== snapshot.content) {
     throw new Error('Senpi extension changed during update; no changes were made');

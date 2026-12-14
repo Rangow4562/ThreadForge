@@ -172,6 +172,7 @@ async function readExtension(file: string): Promise<{ content: string; snapshot:
       maxExtensionBytes,
       'Oh My Pi extension',
       'Oh My Pi extension exceeds the local size limit',
+      info,
     );
     if (!bounded) return { content: '', snapshot: { content: '' } };
     const content = new TextDecoder('utf-8', { fatal: true }).decode(bounded.bytes);

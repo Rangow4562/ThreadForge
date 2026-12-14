@@ -180,6 +180,7 @@ async function readVSCodeSettings(filePath: string, issues: Set<string>): Promis
       maxSettingsBytes,
       'VS Code settings',
       'VS Code settings exceed the local size limit',
+      pathInfo,
     );
     if (!bounded) return { inspected: false, missing: true, settings: {} };
     let text: string;

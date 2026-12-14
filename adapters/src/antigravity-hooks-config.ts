@@ -318,6 +318,7 @@ async function readConfig(filePath: string): Promise<{ value: JsonObject; snapsh
       maxConfigBytes,
       'Antigravity hooks config',
       'Antigravity hooks config exceeds the local size limit',
+      stat,
     );
     if (!bounded) return { value: {}, snapshot: { content: '' } };
     const content = new TextDecoder('utf-8', { fatal: true }).decode(bounded.bytes).replace(/^\uFEFF/, '');

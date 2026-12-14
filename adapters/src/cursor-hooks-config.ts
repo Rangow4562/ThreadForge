@@ -187,6 +187,7 @@ async function readSettings(filePath: string): Promise<JsonObject> {
       maxSettingsBytes,
       'Cursor hooks config',
       'Cursor hooks config exceeds the local size limit',
+      stat,
     );
     if (!bounded) return { version: 1, hooks: {} };
     const value: unknown = JSON.parse(bounded.bytes.toString('utf8').replace(/^\uFEFF/, ''));

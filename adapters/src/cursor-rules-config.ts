@@ -162,6 +162,7 @@ async function readOptionalRegularFile(filePath: string): Promise<Buffer | undef
     maxRuleBytes,
     'Cursor memory rule',
     'existing Cursor memory rule exceeds the local size limit',
+    info,
   );
   return bounded?.bytes;
 }

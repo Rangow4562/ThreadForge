@@ -262,7 +262,7 @@ async function readConfig(filePath: string): Promise<{ value: JsonObject; snapsh
     const before = await lstat(filePath);
     if (!before.isFile() || before.isSymbolicLink()) throw new Error('Devin hooks config must be a regular file');
     if (before.size > maxConfigBytes) throw new Error('Devin hooks config exceeds the local size limit');
-    const bounded = await readBoundedRegularFileNoFollow(filePath, maxConfigBytes, 'Devin hooks config');
+    const bounded = await readBoundedRegularFileNoFollow(filePath, maxConfigBytes, 'Devin hooks config', undefined, before);
     if (!bounded) return { value: {}, snapshot: { content: '' } };
     const bytes = bounded.bytes;
     const content = new TextDecoder('utf-8', { fatal: true }).decode(bytes).replace(/^\uFEFF/, '');
@@ -309,7 +309,7 @@ async function verifySnapshot(filePath: string, snapshot: Snapshot): Promise<voi
   if (!info || !info.isFile() || info.isSymbolicLink() || !sameIdentity(snapshot.identity, identityOf(info))) {
     throw new Error('Devin hooks config changed while being updated; no changes were made');
   }
-  const content = await readBoundedRegularFileNoFollow(filePath, maxConfigBytes, 'Devin hooks config');
+  const content = await readBoundedRegularFileNoFollow(filePath, maxConfigBytes, 'Devin hooks config', undefined, info);
   if (!content || content.bytes.byteLength !== Buffer.byteLength(snapshot.content, 'utf8') ||
       content.bytes.toString('utf8') !== snapshot.content) {
     throw new Error('Devin hooks config changed while being updated; no changes were made');

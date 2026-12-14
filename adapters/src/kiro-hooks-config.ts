@@ -168,6 +168,7 @@ async function readHooksFile(file: string): Promise<{ value: HooksFile; snapshot
       maxConfigBytes,
       'Kiro hook file',
       'Kiro hook file exceeds the local size limit',
+      info,
     );
     if (!bounded) return { value: { version: 'v1', hooks: [] }, snapshot: {} };
     const text = new TextDecoder('utf-8', { fatal: true }).decode(bounded.bytes).replace(/^\uFEFF/, '');

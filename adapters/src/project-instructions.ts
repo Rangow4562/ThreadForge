@@ -716,6 +716,7 @@ async function readTarget(target: string): Promise<ReadTarget> {
     maxInstructionFileBytes,
     'project instruction file',
     'project instruction file exceeds the 1 MiB limit',
+    info,
   );
   if (!bounded) return { exists: false, bytes: Buffer.alloc(0), mode: 0o644 };
   return { exists: true, bytes: bounded.bytes, mode: info.mode & 0o777 };

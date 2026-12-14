@@ -166,6 +166,7 @@ async function readOptionalRegularFile(filePath: string, byteLimit: number): Pro
     byteLimit,
     'Qoder command target',
     'existing Qoder command exceeds the local size limit',
+    info,
   );
   return bounded?.bytes;
 }

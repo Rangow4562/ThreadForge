@@ -171,6 +171,7 @@ async function readConfig(configPath: string): Promise<{ text: string; snapshot:
       maxConfigBytes,
       'Kimi Code config.toml',
       'Kimi Code config.toml exceeds the local size limit',
+      info,
     );
     if (!bounded) return { text: '', snapshot: {} };
     const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bounded.bytes);

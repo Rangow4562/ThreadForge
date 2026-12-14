@@ -180,6 +180,7 @@ async function readConfig(filePath: string): Promise<JsonObject> {
       maxSettingsBytes,
       'Codex hooks config',
       'Codex hooks config exceeds the local size limit',
+      stat,
     );
     if (!bounded) return {};
     const value: unknown = JSON.parse(bounded.bytes.toString('utf8').replace(/^\uFEFF/, ''));

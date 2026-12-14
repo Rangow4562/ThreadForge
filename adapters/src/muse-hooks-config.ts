@@ -189,6 +189,7 @@ async function readConfig(file: string, scope: MuseHookScope): Promise<{ value: 
       maxConfigBytes,
       'Muse hook config',
       'Muse hook config exceeds the local size limit',
+      info,
     );
     if (!bounded) return { value: scope === 'user' ? { schema_version: 1 } : {}, snapshot: {} };
     const text = new TextDecoder('utf-8', { fatal: true }).decode(bounded.bytes).replace(/^\uFEFF/, '');

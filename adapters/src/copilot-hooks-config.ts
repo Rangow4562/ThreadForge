@@ -176,6 +176,7 @@ async function readConfig(filePath: string): Promise<ReadConfig> {
       maxConfigBytes,
       'Copilot hooks file',
       'Copilot hooks file exceeds the size limit',
+      stat,
     );
     if (!bounded) return { value: {}, snapshot: { bytes: null } };
     const bytes = bounded.bytes;
@@ -275,7 +276,7 @@ async function assertUnchanged(filePath: string, snapshot: FileSnapshot): Promis
       stat.ino !== snapshot.identity.ino || stat.size !== snapshot.identity.size || stat.mtimeMs !== snapshot.identity.mtimeMs) {
     throw new Error('Copilot hooks file changed during update');
   }
-  const current = await readBoundedRegularFileNoFollow(filePath, maxConfigBytes, 'Copilot hooks file');
+  const current = await readBoundedRegularFileNoFollow(filePath, maxConfigBytes, 'Copilot hooks file', undefined, stat);
   if (!current || !snapshot.bytes?.equals(current.bytes)) throw new Error('Copilot hooks file changed during update');
 }
 

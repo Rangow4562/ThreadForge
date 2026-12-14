@@ -118,6 +118,7 @@ async function readManagedTarget(filePath: string): Promise<string | undefined> 
       maxAgentBytes,
       'OpenCode plan-agent file',
       'OpenCode plan-agent file exceeds the local size limit',
+      stat,
     );
     return bounded?.bytes.toString('utf8');
   } catch (error) {

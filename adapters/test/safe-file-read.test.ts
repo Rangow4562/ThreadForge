@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { lstat, mkdtemp, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -25,6 +25,23 @@ test('returns undefined only when the target is absent and rejects over-limit co
     const file = path.join(root, 'large.json');
     await writeFile(file, '123456789');
     await assert.rejects(readBoundedRegularFileNoFollow(file, 8, 'fixture'), /exceeds the local size limit/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('rejects a descriptor that no longer matches the caller-checked file identity', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'threadforge-safe-file-identity-'));
+  try {
+    const checked = path.join(root, 'checked.json');
+    const replacement = path.join(root, 'replacement.json');
+    await writeFile(checked, 'expected');
+    await writeFile(replacement, 'replacement');
+    const expectedIdentity = await lstat(checked);
+    await assert.rejects(
+      readBoundedRegularFileNoFollow(replacement, 32, 'fixture', undefined, expectedIdentity),
+      /changed before it was read/,
+    );
   } finally {
     await rm(root, { recursive: true, force: true });
   }

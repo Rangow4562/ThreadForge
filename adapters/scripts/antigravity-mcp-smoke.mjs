@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { findJsonObjectWithSchema } from './mcp-response-utils.mjs';
+import { hasSafeSchemaProperties } from './safe-schema-arguments.mjs';
 
 const fixtureKey = 'threadforge-antigravity-local-fixture-only';
 const fixtureModel = 'Gemini 3.8 Flash (Low)';
@@ -859,24 +860,26 @@ function normalizedText(value) {
   return String(value).replace(/\s+/gu, ' ').trim();
 }
 
-function makeGenericMcpArguments(declaration, toolName, toolArguments, toolAction = 'read') {
+export function makeGenericMcpArguments(declaration, toolName, toolArguments, toolAction = 'read') {
   const properties = declaration.schema?.properties;
-  if (!properties || typeof properties !== 'object') return undefined;
-  const args = {};
+  if (!hasSafeSchemaProperties(properties)) return undefined;
+  const args = new Map();
   for (const key of Object.keys(properties)) {
     const normalized = key.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase().replaceAll('-', '_');
-    if (Object.hasOwn(toolArguments, normalized)) args[key] = toolArguments[normalized];
-    else if (normalized === 'id' && toolArguments.task_id) args[key] = toolArguments.task_id;
-    else if (normalized === 'id' && toolArguments.procedure_id) args[key] = toolArguments.procedure_id;
-    else if (/^(server|server_name|mcp_server|mcp_server_name)$/.test(normalized)) args[key] = 'threadforge';
-    else if (/^(tool|tool_name|mcp_tool|mcp_tool_name)$/.test(normalized)) args[key] = toolName;
-    else if (/^(arguments|args|input|params)$/.test(normalized)) args[key] = { ...toolArguments };
-    else if (/^(tool_action|action)$/.test(normalized)) args[key] = toolAction;
-    else if (/^(tool_summary|summary)$/.test(normalized)) args[key] = toolAction === 'write'
+    if (Object.hasOwn(toolArguments, normalized)) args.set(key, toolArguments[normalized]);
+    else if (normalized === 'id' && toolArguments.task_id) args.set(key, toolArguments.task_id);
+    else if (normalized === 'id' && toolArguments.procedure_id) args.set(key, toolArguments.procedure_id);
+    else if (/^(server|server_name|mcp_server|mcp_server_name)$/.test(normalized)) args.set(key, 'threadforge');
+    else if (/^(tool|tool_name|mcp_tool|mcp_tool_name)$/.test(normalized)) args.set(key, toolName);
+    else if (/^(arguments|args|input|params)$/.test(normalized)) args.set(key, { ...toolArguments });
+    else if (/^(tool_action|action)$/.test(normalized)) args.set(key, toolAction);
+    else if (/^(tool_summary|summary)$/.test(normalized)) args.set(key, toolAction === 'write'
       ? `Record only the local retrieval receipt for ${toolName}; do not mutate task state or authorize execution.`
-      : `Read ${toolName} as bounded, read-only advisory context.`;
+      : `Read ${toolName} as bounded, read-only advisory context.`);
   }
-  return Object.keys(args).some((key) => /task_id|procedure_id|arguments|args|input|params/i.test(key)) ? args : undefined;
+  return [...args.keys()].some((key) => /task_id|procedure_id|arguments|args|input|params/i.test(key))
+    ? Object.fromEntries(args)
+    : undefined;
 }
 
 function sendGemini(response, requestURL, result) {

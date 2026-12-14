@@ -6,6 +6,7 @@ import {
   antigravityPlanGateAgentMarkdown,
   antigravityExecutionModeArgs,
   classifyAntigravityPlanGateProbe,
+  makeGenericMcpArguments,
   scopedAntigravityWritePermissionRule,
   summarizeAntigravityHostError,
 } from '../scripts/antigravity-mcp-smoke.mjs';
@@ -19,6 +20,22 @@ const validFixture = {
   hostHookFailureObserved: false,
   fixtureIntegrityVerified: true,
 };
+
+test('Antigravity MCP argument mapping preserves known keys and rejects prototype-sensitive schemas', () => {
+  assert.deepEqual(makeGenericMcpArguments({
+    schema: { properties: { ServerName: {}, ToolName: {}, Arguments: {} } },
+  }, 'threadforge_procedure_get', { procedure_id: 'approved-procedure' }), {
+    ServerName: 'threadforge',
+    ToolName: 'threadforge_procedure_get',
+    Arguments: { procedure_id: 'approved-procedure' },
+  });
+
+  const properties = JSON.parse('{"__proto__":{},"constructor":{},"ServerName":{},"ToolName":{},"Arguments":{}}');
+  assert.equal(makeGenericMcpArguments({ schema: { properties } }, 'threadforge_procedure_get', {
+    procedure_id: 'approved-procedure',
+  }), undefined);
+  assert.equal(Object.hasOwn(Object.prototype, 'polluted'), false);
+});
 
 test('classifies an observed Antigravity deny only when the host returns a tool error', () => {
   assert.deepEqual(classifyAntigravityPlanGateProbe(validFixture), { status: 'verified', reason: undefined });

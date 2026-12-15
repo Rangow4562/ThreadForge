@@ -62,6 +62,96 @@ func createBeaconLearningDatabase(t *testing.T, path string, version int) {
 	}
 }
 
+func TestMigrationSnapshotRefusesEmptySourceRoot(t *testing.T) {
+	sourceRoot := t.TempDir()
+	inspected, err := Inspect(Beacon, sourceRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inspected.Summary.FilesScanned != 0 || inspected.Summary.RecordsImported != 0 {
+		t.Fatalf("empty source inspection unexpectedly found migration input: %#v", inspected.Summary)
+	}
+	if err := VerifyManifest(inspected); err != nil {
+		t.Fatalf("read-only empty-source inspection should remain valid: %v", err)
+	}
+
+	dataRoot := t.TempDir()
+	if _, err := CreateSnapshot(Beacon, sourceRoot, dataRoot); err == nil || !strings.Contains(err.Error(), "no eligible source files") {
+		t.Fatalf("empty source snapshot error = %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dataRoot, "migrations")); !os.IsNotExist(err) {
+		t.Fatalf("refused empty snapshot created migration state: %v", err)
+	}
+
+	legacySnapshotRoot := t.TempDir()
+	manifestData, err := json.Marshal(inspected)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifestPath := filepath.Join(legacySnapshotRoot, "manifest.json")
+	if err := os.WriteFile(manifestPath, append(manifestData, '\n'), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadSnapshot(manifestPath); err == nil || !strings.Contains(err.Error(), "no eligible source files") {
+		t.Fatalf("legacy empty snapshot load error = %v", err)
+	}
+}
+
+func TestMigrationSnapshotRetainsExcludedInputEvidence(t *testing.T) {
+	const forbidden = "migration-test-secret-must-never-be-copied"
+	sourceRoot := t.TempDir()
+	logDir := filepath.Join(sourceRoot, ".beacon", "endpoint", "logs")
+	if err := os.MkdirAll(logDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	event := beacon.NewEvent(beacon.NewEventOptions{
+		Action: "tool.invoked", Harness: beacon.HarnessInfo{Name: "claude"},
+	})
+	event.Raw = map[string]any{"api_key": forbidden}
+	var log bytes.Buffer
+	if err := json.NewEncoder(&log).Encode(event); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(logDir, "runtime.jsonl"), log.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	inspected, err := Inspect(Beacon, sourceRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inspected.Summary.FilesScanned != 1 || inspected.Summary.RecordsImported != 0 || inspected.Summary.RecordsCredentialBlocked != 1 {
+		t.Fatalf("credential-only input inspection did not reconcile: %#v", inspected.Summary)
+	}
+	dataRoot := t.TempDir()
+	snapshot, err := CreateSnapshot(Beacon, sourceRoot, dataRoot)
+	if err != nil {
+		t.Fatalf("snapshot of inventoried but fully excluded input failed: %v", err)
+	}
+	manifestPath := filepath.Join(dataRoot, "migrations", "snapshots", string(Beacon), snapshot.SourceFingerprint, "manifest.json")
+	loaded, err := LoadSnapshot(manifestPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.Summary.FilesScanned != 1 || loaded.Summary.RecordsImported != 0 || loaded.Summary.RecordsCredentialBlocked != 1 {
+		t.Fatalf("excluded-source evidence did not survive snapshot readback: %#v", loaded.Summary)
+	}
+	records, err := ReadSnapshotRecords(manifestPath, loaded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(records) != 0 {
+		t.Fatalf("snapshot imported records from fully credential-blocked source: %#v", records)
+	}
+	manifestBytes, err := os.ReadFile(manifestPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(manifestBytes), forbidden) {
+		t.Fatal("snapshot manifest retained raw credential material")
+	}
+}
+
 func TestBeaconSnapshotSanitizesAndReconcilesWithCredentialExclusion(t *testing.T) {
 	root := t.TempDir()
 	logs := filepath.Join(root, ".beacon", "endpoint", "logs")

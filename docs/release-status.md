@@ -1,6 +1,16 @@
 # Public release status
 
-## Current production-readiness recheck — December 11, 2026
+## Current production-readiness recheck — December 15, 2026
+
+The current default branch is `8a38739040703814ad501cbb0d5416be433ae172`. PR #25 merged on December 11, so its candidate-retention and published-asset fallback changes are now on `main`; they do not repair assets already published for `v0.5.0`. PR #35's empty-source migration guard also merged on December 15. PR #34 remains open and review-required. PR #36 is open, based on current `main`, and review-required. Local validation for its license-evidence change includes 1,085 Python tests passed/8 skipped before branch sync, 31 focused tests passed/1 skipped plus Ruff after sync, and `go test ./internal/migrate ./internal/cli -count=1` passed after sync. These checks do not provide independent review, legal clearance, or production authorization.
+
+The latest published stable release remains `v0.5.0` (published November 5, 2026); GitHub currently lists `checksums.txt` and four platform archives. Read-only verification run `49552368368` on main commit `db16e74fd44d30cb14d917d3145844ef1f8116f7` resolved tag source `1254e70b8a0204f3e4bcd3e8c44afdce8e2a67ec`, used the published-assets fallback because the original Actions bundle was unavailable, and failed closed because the candidate did not contain its pinned 18-payload inventory. The workflow did not modify or republish any asset. The release correction and independent re-verification gate therefore remains open.
+
+The December 15 read-only inspection of the supplied Mancode and RRSI code-checkout roots found zero eligible files, records, and source bytes. These roots are not authoritative operational workspace/team state or RRSI run history; no snapshot or apply was performed, and owner-managed source roots remain necessary for migration reconciliation.
+
+Remaining production gates include eligible independent write-access reviews; complete documented product/host parity; verified live-source migrations; independently sourced held-out efficacy, cost, and no-regression results; resolution of the procedure-only versus cross-clone task-state sharing boundary; human security, privacy, license, and product-name clearance; rollback rehearsal; correction and verification of the published release assets; and explicit signed cutover authorization. Raw traces and credentials must remain private. Until those gates pass, Threadforge is not production/cutover ready and legacy products must not be retired.
+
+## Previous production-readiness recheck — December 11, 2026 (superseded)
 
 PR #25's last cited verified baseline is commit `17a22272fd3bcf363edf1d16f37c7b027d0c27d2` on `codex/procedure-graph-mcp-hardening-20261127`. Exact-head hosted run `48751757350` completed successfully: 35 jobs succeeded, six release/evidence jobs were skipped under pull-request policy, and zero jobs failed. This baseline is documentation-only atop the Go remediation at `cb78ee2fda33856a9319acd8e28bb2a72e671918`; the Windows `pwsh -NoProfile -File .\test.ps1` gate passed 34/34 locally on that code tree. PR #25 subsequently adds the candidate-retention and published-asset fallback changes described below; run `48751757350` does not validate that follow-up. These checks do not establish a release candidate or production authorization.
 

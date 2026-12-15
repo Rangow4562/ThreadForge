@@ -312,7 +312,7 @@ def test_declared_license_file_metadata_collects_custom_installed_notice_path(tm
 
 
 @pytest.mark.parametrize("declared_path", ["../outside.txt", "/absolute.txt", "..\\outside.txt"])
-def test_declared_license_file_metadata_rejects_unsafe_paths(tmp_path, declared_path):
+def test_declared_license_file_metadata_marks_unsafe_paths_malformed(tmp_path, declared_path):
     package = make_distribution(
         tmp_path,
         "example-package",
@@ -321,11 +321,17 @@ def test_declared_license_file_metadata_rejects_unsafe_paths(tmp_path, declared_
     )
     project = make_distribution(tmp_path, "threadforge-python", "0.4.6", expression="Apache-2.0")
 
-    with pytest.raises(EVIDENCE.LicenseEvidenceError, match="unsafe License-File metadata path"):
-        build(tmp_path, "unsafe-license-file.tar.gz", [package, project])
+    output, evidence = build(tmp_path, "unsafe-license-file.tar.gz", [package, project])
+    record = next(item for item in evidence["distributions"] if item["name"] == "example-package")
+    assert record["license_metadata_malformed"] is True
+    assert record["license_files"] == []
+    assert evidence["license_summary"]["malformed_license_metadata_count"] == 1
+    with tarfile.open(output, "r:gz") as archive:
+        archive_bytes = b"".join(archive.extractfile(member).read() for member in archive.getmembers())
+    assert declared_path.encode() not in archive_bytes
 
 
-def test_declared_license_file_metadata_fails_if_installed_file_is_missing(tmp_path):
+def test_declared_license_file_metadata_marks_missing_installed_file_malformed(tmp_path):
     package = make_distribution(
         tmp_path,
         "example-package",
@@ -334,8 +340,11 @@ def test_declared_license_file_metadata_fails_if_installed_file_is_missing(tmp_p
     )
     project = make_distribution(tmp_path, "threadforge-python", "0.4.6", expression="Apache-2.0")
 
-    with pytest.raises(EVIDENCE.LicenseEvidenceError, match="does not resolve to exactly one installed license file"):
-        build(tmp_path, "missing-license-file.tar.gz", [package, project])
+    _, evidence = build(tmp_path, "missing-license-file.tar.gz", [package, project])
+    record = next(item for item in evidence["distributions"] if item["name"] == "example-package")
+    assert record["license_metadata_malformed"] is True
+    assert record["license_files"] == []
+    assert evidence["license_summary"]["malformed_license_metadata_count"] == 1
 
 
 def test_rejects_unsafe_paths_and_oversized_license_files(tmp_path, monkeypatch):

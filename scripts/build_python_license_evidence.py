@@ -239,6 +239,20 @@ def _license_classifiers(metadata: Message) -> tuple[list[str], int, bool]:
     return sorted(set(selected)), len(license_values), invalid
 
 
+def _declared_license_file_paths(metadata: Message) -> list[PurePosixPath]:
+    raw_values = metadata.get_all("License-File", []) or []
+    if len(raw_values) > MAX_LICENSE_FILES:
+        raise LicenseEvidenceError("distribution declares too many License-File metadata paths")
+    paths: dict[str, PurePosixPath] = {}
+    for value in raw_values:
+        try:
+            relative = _safe_relative_path(value)
+        except LicenseEvidenceError as error:
+            raise LicenseEvidenceError("distribution declares an unsafe License-File metadata path") from error
+        paths[relative.as_posix()] = relative
+    return [paths[key] for key in sorted(paths)]
+
+
 def _metadata_file_digest(distribution: Any, root: Path) -> str | None:
     files = distribution.files
     if files is None:
@@ -273,6 +287,7 @@ def _distribution_evidence(
     root = _validate_root(Path(distribution.locate_file("")))
     expression, expression_status, expression_bytes, expression_malformed = _license_expression(metadata)
     classifiers, classifier_count, classifier_malformed = _license_classifiers(metadata)
+    declared_license_paths = _declared_license_file_paths(metadata)
     legacy_license = metadata.get("License")
     legacy_bytes = str(legacy_license).encode("utf-8", errors="replace") if legacy_license is not None else b""
     if len(legacy_bytes) > MAX_METADATA_BYTES:
@@ -282,11 +297,33 @@ def _distribution_evidence(
     files = distribution.files
     license_files: list[dict[str, Any]] = []
     if files is not None:
-        candidates = []
+        candidates: dict[str, PurePosixPath] = {}
+        declared_installed_paths: dict[PurePosixPath, list[PurePosixPath]] = {
+            path: [] for path in declared_license_paths
+        }
         for item in files:
+            if not declared_license_paths and not LICENSE_FILENAME_RE.match(_distribution_file_name(item)):
+                continue
+            relative = _safe_relative_path(item)
             if LICENSE_FILENAME_RE.match(_distribution_file_name(item)):
-                candidates.append(_safe_relative_path(item))
-        for relative in sorted(set(candidates), key=lambda item: item.as_posix()):
+                candidates[relative.as_posix()] = relative
+            if declared_license_paths:
+                parts = relative.parts
+                for index, component in enumerate(parts[:-2]):
+                    if not component.casefold().endswith(".dist-info") or parts[index + 1].casefold() != "licenses":
+                        continue
+                    suffix = PurePosixPath(*parts[index + 2 :])
+                    if suffix in declared_installed_paths:
+                        declared_installed_paths[suffix].append(relative)
+
+        for declared, matches in declared_installed_paths.items():
+            if len(matches) != 1:
+                raise LicenseEvidenceError(
+                    "distribution License-File metadata does not resolve to exactly one installed license file"
+                )
+            candidates[matches[0].as_posix()] = matches[0]
+
+        for relative in (candidates[key] for key in sorted(candidates)):
             if len(license_files) >= MAX_LICENSE_FILES:
                 raise LicenseEvidenceError("Python environment exceeds the 20,000 license-file limit")
             if len(license_payloads) >= MAX_LICENSE_FILES:
@@ -308,6 +345,8 @@ def _distribution_evidence(
                     "sha256": _sha256(data),
                 }
             )
+    elif declared_license_paths:
+        raise LicenseEvidenceError("distribution declares License-File metadata but has no installed file inventory")
 
     return {
         "name": str(name),

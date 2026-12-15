@@ -14,6 +14,7 @@ import hashlib
 import importlib.metadata
 import io
 import json
+import os
 import platform
 import re
 import stat
@@ -123,23 +124,59 @@ def _distribution_file_name(value: Any) -> str:
 
 def _read_regular_file(root: Path, relative: PurePosixPath, maximum: int) -> bytes:
     current = root
+    checked_components: list[tuple[Path, os.stat_result]] = []
     try:
         for index, component in enumerate(relative.parts):
             current = current / component
-            mode = current.lstat().st_mode
-            attributes = getattr(current.lstat(), "st_file_attributes", 0)
+            component_stat = current.lstat()
+            checked_components.append((current, component_stat))
+            mode = component_stat.st_mode
+            attributes = getattr(component_stat, "st_file_attributes", 0)
             reparse_flag = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
             if stat.S_ISLNK(mode) or attributes & reparse_flag:
                 raise LicenseEvidenceError("installed distribution contains a linked license path")
             if index < len(relative.parts) - 1 and not stat.S_ISDIR(mode):
                 raise LicenseEvidenceError("installed distribution has a non-directory license path")
-        if not stat.S_ISREG(current.lstat().st_mode):
+        expected_stat = checked_components[-1][1]
+        if not stat.S_ISREG(expected_stat.st_mode):
             raise LicenseEvidenceError("installed distribution contains a non-regular license file")
-        size = current.stat().st_size
+        size = expected_stat.st_size
         if size > maximum:
             raise LicenseEvidenceError("a Python license-evidence file exceeds its size limit")
-        with current.open("rb") as stream:
-            data = stream.read(maximum + 1)
+        flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
+        flags |= getattr(os, "O_CLOEXEC", 0)
+        descriptor = os.open(current, flags)
+        try:
+            stream = os.fdopen(descriptor, "rb")
+            descriptor = -1
+            with stream:
+                opened_stat = os.fstat(stream.fileno())
+                if (
+                    not stat.S_ISREG(opened_stat.st_mode)
+                    or not expected_stat.st_ino
+                    or (opened_stat.st_dev, opened_stat.st_ino)
+                    != (expected_stat.st_dev, expected_stat.st_ino)
+                ):
+                    raise LicenseEvidenceError("installed distribution license path changed while opening")
+                for checked_path, _ in checked_components:
+                    current_stat = checked_path.lstat()
+                    attributes = getattr(current_stat, "st_file_attributes", 0)
+                    reparse_flag = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
+                    if stat.S_ISLNK(current_stat.st_mode) or attributes & reparse_flag:
+                        raise LicenseEvidenceError("installed distribution contains a linked license path")
+                if opened_stat.st_size > maximum:
+                    raise LicenseEvidenceError("a Python license-evidence file exceeds its size limit")
+                data = stream.read(maximum + 1)
+                final_stat = os.fstat(stream.fileno())
+                if (
+                    (final_stat.st_dev, final_stat.st_ino) != (opened_stat.st_dev, opened_stat.st_ino)
+                    or final_stat.st_size != opened_stat.st_size
+                    or final_stat.st_mtime_ns != opened_stat.st_mtime_ns
+                ):
+                    raise LicenseEvidenceError("installed distribution license file changed while reading")
+        finally:
+            if descriptor >= 0:
+                os.close(descriptor)
     except LicenseEvidenceError:
         raise
     except OSError as error:
@@ -347,7 +384,13 @@ def _distribution_evidence(
                 raise LicenseEvidenceError("Python environment exceeds the 20,000 license-file limit")
             if len(license_payloads) >= MAX_LICENSE_FILES:
                 raise LicenseEvidenceError("Python environment exceeds the 20,000 license-file limit")
-            data = _read_regular_file(root, relative, MAX_SINGLE_FILE_BYTES)
+            try:
+                data = _read_regular_file(root, relative, MAX_SINGLE_FILE_BYTES)
+            except LicenseEvidenceError:
+                if relative.as_posix() in expected_declared_paths:
+                    license_metadata_malformed = True
+                    continue
+                raise
             total_license_bytes[0] += len(data)
             if total_license_bytes[0] > MAX_TOTAL_LICENSE_BYTES:
                 raise LicenseEvidenceError("Python license notices exceed the 128 MiB limit")

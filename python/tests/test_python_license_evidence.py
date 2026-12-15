@@ -347,6 +347,85 @@ def test_declared_license_file_metadata_marks_missing_installed_file_malformed(t
     assert evidence["license_summary"]["malformed_license_metadata_count"] == 1
 
 
+def test_declared_license_file_replacement_during_open_is_not_collected(tmp_path, monkeypatch):
+    declared_path = "attribution/custom-terms.md"
+    installed_path = f"example.dist-info/licenses/{declared_path}"
+    package = make_distribution(
+        tmp_path,
+        "example-package",
+        "1.2.0",
+        license_text="Original in-package notice\n",
+        relative_license=installed_path,
+        declared_license_files=[declared_path],
+    )
+    project = make_distribution(tmp_path, "threadforge-python", "0.4.6", expression="Apache-2.0")
+    license_path = package.root / installed_path
+    outside_path = tmp_path / "outside-private-file.txt"
+    outside_path.write_text("PRIVATE OUTSIDE CONTENT\n", encoding="utf-8")
+    real_open = EVIDENCE.os.open
+    replaced = False
+
+    def replace_before_open(path, flags, *args, **kwargs):
+        nonlocal replaced
+        if Path(path) == license_path and not replaced:
+            outside_path.replace(license_path)
+            replaced = True
+        return real_open(path, flags, *args, **kwargs)
+
+    monkeypatch.setattr(EVIDENCE.os, "open", replace_before_open)
+    output, evidence = build(tmp_path, "replacement-race.tar.gz", [package, project])
+
+    assert replaced is True
+    record = next(item for item in evidence["distributions"] if item["name"] == "example-package")
+    assert record["license_metadata_malformed"] is True
+    assert record["license_files"] == []
+    with tarfile.open(output, "r:gz") as archive:
+        archive_bytes = b"".join(archive.extractfile(member).read() for member in archive.getmembers())
+    assert b"PRIVATE OUTSIDE CONTENT" not in archive_bytes
+
+
+@pytest.mark.skipif(platform.system() == "Windows", reason="Windows symlink creation requires privilege")
+def test_declared_license_file_symlink_swap_during_open_is_not_collected(tmp_path, monkeypatch):
+    declared_path = "attribution/custom-terms.md"
+    installed_path = f"example.dist-info/licenses/{declared_path}"
+    package = make_distribution(
+        tmp_path,
+        "example-package",
+        "1.2.0",
+        license_text="Original in-package notice\n",
+        relative_license=installed_path,
+        declared_license_files=[declared_path],
+    )
+    project = make_distribution(tmp_path, "threadforge-python", "0.4.6", expression="Apache-2.0")
+    license_path = package.root / installed_path
+    outside_path = tmp_path / "outside-private-file.txt"
+    outside_path.write_text("PRIVATE OUTSIDE CONTENT\n", encoding="utf-8")
+    real_open = EVIDENCE.os.open
+    swapped = False
+
+    def swap_before_open(path, flags, *args, **kwargs):
+        nonlocal swapped
+        if Path(path) == license_path and not swapped:
+            license_path.unlink()
+            try:
+                license_path.symlink_to(outside_path)
+            except OSError as error:
+                pytest.skip(f"symlink creation is unavailable: {error}")
+            swapped = True
+        return real_open(path, flags, *args, **kwargs)
+
+    monkeypatch.setattr(EVIDENCE.os, "open", swap_before_open)
+    output, evidence = build(tmp_path, "symlink-race.tar.gz", [package, project])
+
+    assert swapped is True
+    record = next(item for item in evidence["distributions"] if item["name"] == "example-package")
+    assert record["license_metadata_malformed"] is True
+    assert record["license_files"] == []
+    with tarfile.open(output, "r:gz") as archive:
+        archive_bytes = b"".join(archive.extractfile(member).read() for member in archive.getmembers())
+    assert b"PRIVATE OUTSIDE CONTENT" not in archive_bytes
+
+
 def test_rejects_unsafe_paths_and_oversized_license_files(tmp_path, monkeypatch):
     traversal = make_distribution(tmp_path, "example-package", "1.2.0")
     traversal.files.append(Path("../outside/LICENSE"))

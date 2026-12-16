@@ -32,6 +32,8 @@ export type ClineProjectSkillResult = ProjectSkillResult;
 
 interface PortableSkill {
   kind: 'procedure' | 'memory-continuity' | 'legacy-memory-continuity';
+  procedureID: string;
+  revision: number;
   name: string;
   description: string;
   body: string;
@@ -41,9 +43,12 @@ interface PortableSkill {
 
 export interface ReviewedPortableSkillExport {
   projectRoot: string;
+  procedureID: string;
+  revision: number;
   name: string;
   description: string;
   body: string;
+  content: string;
   sha256: string;
 }
 
@@ -241,14 +246,17 @@ export async function loadReviewedPortableSkillExport(options: {
   }
   return {
     projectRoot: root,
+    procedureID: skill.procedureID,
+    revision: skill.revision,
     name: skill.name,
     description: skill.description,
     body: skill.body,
+    content: skill.bytes.toString('utf8'),
     sha256: skill.sha256,
   };
 }
 
-function validateGeneratedSkill(text: string, graphID: string, revision: number): Pick<PortableSkill, 'kind' | 'name' | 'description' | 'body'> {
+function validateGeneratedSkill(text: string, graphID: string, revision: number): Pick<PortableSkill, 'kind' | 'procedureID' | 'revision' | 'name' | 'description' | 'body'> {
   const frontmatter = /^---\r?\nname: ("(?:\\.|[^"\\])*")\r?\ndescription: ("(?:\\.|[^"\\])*")\r?\n---\r?\n/.exec(text);
   if (!frontmatter) throw new Error('file is not a generated Threadforge portable SKILL.md');
   let name: unknown;
@@ -297,7 +305,7 @@ function validateGeneratedSkill(text: string, graphID: string, revision: number)
   if (!text.includes(requiredNotice) || !text.includes(omissionNotice)) {
     throw new Error('portable skill is missing the Threadforge advisory/privacy notices');
   }
-  return { kind, name, description, body: text.slice(frontmatter[0].length) };
+  return { kind, procedureID: graphID, revision, name, description, body: text.slice(frontmatter[0].length) };
 }
 
 async function ensureDirectories(root: string, segments: string[]): Promise<string> {

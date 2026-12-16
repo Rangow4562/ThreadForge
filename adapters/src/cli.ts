@@ -89,6 +89,7 @@ import {
   uninstallOpenHandsUserMcpServer,
   updateOpenHandsUserMcpServer,
 } from './openhands-mcp-config.ts';
+import { exportOpenHandsAgentPlugin } from './openhands-agent-plugin.ts';
 import { devinHookEvents, devinManagedMarker, runDevinHook } from './devin-hook.ts';
 import { installDevinHooks, removeDevinHooks, type DevinHookScope } from './devin-hooks-config.ts';
 import { devinDesktopHookEvents, devinDesktopManagedMarker, runDevinDesktopHook } from './devin-desktop-hook.ts';
@@ -185,7 +186,7 @@ export async function runAdapterCLI(args: string[], stdout: NodeJS.WritableStrea
   let primeSubsystem: 'sessions' | undefined;
   let dshSubsystem: 'sessions' | 'mcp' | undefined;
   let clineSubsystem: 'sessions' | 'plugin' | 'mcp' | undefined;
-  let openHandsSubsystem: 'mcp' | undefined;
+  let openHandsSubsystem: 'mcp' | 'plugin' | undefined;
   let projectSkillSubsystem: 'skills' | undefined;
   let aiderAutoReadSubsystem = false;
   let qoderCommandSubsystem: 'commands' | undefined;
@@ -465,6 +466,15 @@ export async function runAdapterCLI(args: string[], stdout: NodeJS.WritableStrea
   }
   if (family === 'openhands' && action === 'mcp') {
     openHandsSubsystem = 'mcp';
+    action = rest[0];
+    rest = rest.slice(1);
+    if (!action) {
+      stderr.write(`${usage()}\n`);
+      return 2;
+    }
+  }
+  if (family === 'openhands' && action === 'plugin') {
+    openHandsSubsystem = 'plugin';
     action = rest[0];
     rest = rest.slice(1);
     if (!action) {
@@ -819,6 +829,16 @@ export async function runAdapterCLI(args: string[], stdout: NodeJS.WritableStrea
           ? await updateOpenHandsUserMcpServer(required(options, 'expected-command'), required(options, 'command'), pathOptions)
           : await uninstallOpenHandsUserMcpServer(required(options, 'expected-command'), pathOptions);
       stdout.write(`${JSON.stringify({ result })}\n`);
+      return 0;
+    }
+    if (family === 'openhands' && openHandsSubsystem === 'plugin' && action === 'export') {
+      rejectUnexpected(options, ['project-root', 'skill-file', 'sha256']);
+      const result = await exportOpenHandsAgentPlugin({
+        projectRoot,
+        skillFile: required(options, 'skill-file'),
+        sha256: required(options, 'sha256'),
+      });
+      stdout.write(`${JSON.stringify(result)}\n`);
       return 0;
     }
     if (family === 'cline' && clineSubsystem === 'sessions' && action === 'sync') {
@@ -1982,6 +2002,7 @@ function usage(): string {
     '  npm run adapter -- openhands install|update --project-root <absolute-path> [--command-template <command-with-{event}-and-marker>]',
     '  npm run adapter -- openhands uninstall --project-root <absolute-path>',
     '  npm run adapter -- openhands mcp install|update|uninstall|status [--config-path <absolute-user-config-path>] [--command <threadforge-executable>] [--expected-command <current-executable>]',
+    '  npm run adapter -- openhands plugin export --project-root <absolute-path> --skill-file <exported-SKILL.md> --sha256 <export-digest>',
     '  npm run adapter -- openhands hook <session_start|user_prompt_submit|pre_tool_use|post_tool_use|stop|session_end> --threadforge-openhands-hook=v1',
     '  npm run adapter -- hermes hooks print-config [--command-template <command-with-{event}-and-marker>]',
     '  npm run adapter -- hermes hook <event> --threadforge-hermes-hook=v1',

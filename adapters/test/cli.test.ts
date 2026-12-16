@@ -2179,6 +2179,47 @@ test('adapter CLI installs OpenHands MCP globally without project binding or aut
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
+test('adapter CLI exports a digest-checked approved OpenHands Agent Plugin package', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'threadforge-openhands-agent-plugin-cli-'));
+  const skillFile = path.join(root, '.threadforge', 'skills', 'approved-procedure', 'rev-000002', 'SKILL.md');
+  const content = [
+    '---',
+    'name: "threadforge-approved-procedure-a1b2c3d4-r2"',
+    'description: "Approved Threadforge procedure: review the change."',
+    '---',
+    '',
+    '# Threadforge procedure',
+    '',
+    '> Source procedure: approved-procedure revision 2',
+    '',
+    '> This portable procedure is approved guidance, not authorization to execute actions.',
+    '',
+    'Evidence digests, trace references, validation datasets, reviewer identity, and approval rationale are intentionally omitted from this portable projection.',
+    '',
+    '## Procedure',
+    '',
+    '> Inspect current files before relying on this procedure.',
+    '',
+  ].join('\n');
+  try {
+    await mkdir(path.dirname(skillFile), { recursive: true });
+    await writeFile(skillFile, content, 'utf8');
+    const sha256 = createHash('sha256').update(content).digest('hex');
+    const result = await invoke(['openhands', 'plugin', 'export', '--project-root', root, '--skill-file', skillFile, '--sha256', sha256]);
+    assert.equal(result.code, 0, result.stderr);
+    const receipt = JSON.parse(result.stdout);
+    assert.equal(receipt.schema_version, 'threadforge.openhands-agent-plugin-export.v1');
+    assert.equal(receipt.action, 'created');
+    assert.equal(receipt.procedure_revision, 2);
+    assert.equal(receipt.skill_sha256, sha256);
+    const pluginRoot = path.join(root, receipt.plugin_path);
+    const manifest = JSON.parse(await readFile(path.join(pluginRoot, 'plugin.json'), 'utf8'));
+    assert.equal(manifest.name, receipt.plugin_name);
+    assert.equal(manifest.version, '1.2.0');
+    assert.equal(await readFile(path.join(pluginRoot, 'skills', 'threadforge-approved-procedure-a1b2c3d4-r2', 'SKILL.md'), 'utf8'), content);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
 test('Hermes CLI prints a manual hook fragment and invokes only marked telemetry hooks', async () => {
   const config = await invoke(['hermes', 'hooks', 'print-config']);
   assert.equal(config.code, 0, config.stderr);

@@ -82,6 +82,26 @@ jobs:
           category: /language:${{ matrix.language }}
           upload: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'always' || 'never' }}
 
+  codeql-alert-gate:
+    name: Require clean CodeQL results for the analyzed ref
+    if: >-
+      github.event_name != 'pull_request'
+      || github.event.pull_request.head.repo.full_name == github.repository
+    needs: [codeql]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      security-events: read
+    steps:
+      - name: Check out Threadforge
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Require complete CodeQL analyses and zero high or critical alerts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/check_codeql_alerts.py
+
   release-source-policy:
     name: Verify release candidate source policy
     runs-on: ubuntu-latest
@@ -531,7 +551,7 @@ jobs:
   required-ci:
     name: Required CI gate
     if: always()
-    needs: [test, python-all-extras, python-vulnerability-audit, elasticsearch-local-stack, workflow-lint, codeql, opencode-v2-plugin, vector-config-validation, go-cross-build]
+    needs: [test, python-all-extras, python-vulnerability-audit, elasticsearch-local-stack, workflow-lint, codeql, codeql-alert-gate, opencode-v2-plugin, vector-config-validation, go-cross-build]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     permissions:
@@ -549,6 +569,8 @@ jobs:
           PYTHON_AUDIT_RESULT: ${{ needs.python-vulnerability-audit.result }}
           GO_CROSS_BUILD_RESULT: ${{ needs.go-cross-build.result }}
           CODEQL_RESULT: ${{ needs.codeql.result }}
+          CODEQL_ALERT_GATE_RESULT: ${{ needs.codeql-alert-gate.result }}
+          FORK_PULL_REQUEST: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
         run: |
           printf 'Required suites result: %s\n' "$TEST_RESULT"
           printf 'All-extras Python suites result: %s\n' "$PYTHON_EXTRAS_RESULT"
@@ -559,6 +581,15 @@ jobs:
           printf 'Python dependency vulnerability audit result: %s\n' "$PYTHON_AUDIT_RESULT"
           printf 'Go cross-platform CLI build result: %s\n' "$GO_CROSS_BUILD_RESULT"
           printf 'CodeQL security analysis result: %s\n' "$CODEQL_RESULT"
+          printf 'CodeQL high/critical alert gate result: %s\n' "$CODEQL_ALERT_GATE_RESULT"
+          if [[ "$CODEQL_ALERT_GATE_RESULT" != "success" ]]; then
+            if [[ "$CODEQL_ALERT_GATE_RESULT" == "skipped" && "$FORK_PULL_REQUEST" == "true" ]]; then
+              printf 'CodeQL alert API gate is skipped for fork PRs because SARIF upload is disabled.\n'
+            else
+              printf 'CodeQL alert gate must succeed for this repository ref.\n' >&2
+              exit 1
+            fi
+          fi
           if [[ "$TEST_RESULT" != "success" || "$PYTHON_EXTRAS_RESULT" != "success" || "$INGESTION_RESULT" != "success" || "$WORKFLOW_LINT_RESULT" != "success" || "$CODEQL_RESULT" != "success" || "$OPENCODE_V2_RESULT" != "success" || "$VECTOR_CONFIG_RESULT" != "success" || "$PYTHON_AUDIT_RESULT" != "success" || "$GO_CROSS_BUILD_RESULT" != "success" ]]; then
             exit 1
           fi
@@ -568,7 +599,7 @@ jobs:
     if: >-
       (github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref_name, 'v'))
       || (github.event_name == 'workflow_dispatch' && inputs.release_version != '' && github.ref == 'refs/heads/main')
-    needs: [test, elasticsearch-local-stack, workflow-lint, codeql, release-source-policy]
+    needs: [test, elasticsearch-local-stack, workflow-lint, codeql, codeql-alert-gate, release-source-policy]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     permissions:
@@ -783,7 +814,7 @@ jobs:
     if: >-
       (github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref_name, 'v'))
       || (github.event_name == 'workflow_dispatch' && inputs.release_version != '' && github.ref == 'refs/heads/main')
-    needs: [test, elasticsearch-local-stack, python-license-evidence, opencode-v2-plugin, vector-config-validation, python-vulnerability-audit, codeql, release-source-policy]
+    needs: [test, elasticsearch-local-stack, python-license-evidence, opencode-v2-plugin, vector-config-validation, python-vulnerability-audit, codeql, codeql-alert-gate, release-source-policy]
     runs-on: ubuntu-latest
     timeout-minutes: 25
     permissions:
@@ -966,7 +997,7 @@ jobs:
     if: >-
       (github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref_name, 'v'))
       || (github.event_name == 'workflow_dispatch' && inputs.release_version != '' && github.ref == 'refs/heads/main')
-    needs: [test, codeql, release-source-policy]
+    needs: [test, codeql, codeql-alert-gate, release-source-policy]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -1426,7 +1457,7 @@ jobs:
     if: >-
       (github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref_name, 'v'))
       || (github.event_name == 'workflow_dispatch' && inputs.release_version != '' && github.ref == 'refs/heads/main')
-    needs: [test, elasticsearch-local-stack, python-license-evidence, codeql, release-source-policy]
+    needs: [test, elasticsearch-local-stack, python-license-evidence, codeql, codeql-alert-gate, release-source-policy]
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:

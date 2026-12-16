@@ -165,14 +165,14 @@ async function writeExclusive(filePath: string, data: Buffer, maxBytes: number):
 }
 
 async function readRegularFile(root: string, filePath: string, maxBytes: number): Promise<Buffer> {
-  const before = await lstat(filePath).catch(() => null);
-  if (!before?.isFile() || before.isSymbolicLink() || before.size > maxBytes || await isWithinRealPaths(root, filePath) !== true) {
-    throw new Error('existing OpenHands plugin contains an unsafe file');
-  }
   const handle = await open(filePath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
   try {
     const opened = await handle.stat();
-    if (!opened.isFile() || !sameIdentity(before, opened)) throw new Error('existing OpenHands plugin changed while being checked');
+    const pathInfo = await lstat(filePath).catch(() => null);
+    if (!opened.isFile() || opened.size > maxBytes || !pathInfo?.isFile() || pathInfo.isSymbolicLink() ||
+        !sameIdentity(pathInfo, opened) || await isWithinRealPaths(root, filePath) !== true) {
+      throw new Error('existing OpenHands plugin changed while being checked');
+    }
     const buffer = Buffer.alloc(maxBytes + 1);
     let size = 0;
     while (size < buffer.length) {
@@ -181,7 +181,10 @@ async function readRegularFile(root: string, filePath: string, maxBytes: number)
       size += bytesRead;
     }
     const after = await handle.stat();
-    if (size > maxBytes || size !== before.size || !sameIdentity(opened, after) || before.mtimeMs !== after.mtimeMs) {
+    const pathAfter = await lstat(filePath).catch(() => null);
+    if (size > maxBytes || size !== opened.size || !sameIdentity(opened, after) || opened.mtimeMs !== after.mtimeMs ||
+        !pathAfter?.isFile() || pathAfter.isSymbolicLink() || !sameIdentity(after, pathAfter) ||
+        await isWithinRealPaths(root, filePath) !== true) {
       throw new Error('existing OpenHands plugin changed while being checked');
     }
     return buffer.subarray(0, size);

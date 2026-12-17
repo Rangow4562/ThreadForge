@@ -1,6 +1,16 @@
 # Public release status
 
-## Current production-readiness recheck — December 11, 2026
+## Current production-readiness recheck — December 17, 2026
+
+The verified `origin/main` commit is `d365e037cca70647b174abc53c296fa4ab721647`. The latest stable release remains `v0.5.0`, published November 5, 2026, with five assets: checksums and four platform archives. Published-release verification run `49552368368` completed on December 15 and failed because those assets do not match the release's pinned 18-payload inventory; the current candidate contract expects 27 payloads plus checksums. No corrective release has been published.
+
+PR #22's prior exact-head hosted run `47297091116` passed its required CI checks, but that result predates this refresh onto current main and does not validate the refreshed branch. The new exact-head run must pass before that PR is mergeable. PRs #21, #41, and #42 are open and each reports `REVIEW_REQUIRED`; PR #42 run `50065349287` remains in progress/queued, so its checks are not yet complete. A live GitHub Dependabot alert query returned zero open alerts on December 17.
+
+The latest recorded migration inspection (December 11) found no eligible files or records in the supplied Mancode and RRSI code-checkout roots; authoritative populated project/team/workspace data and operator-selected RRSI run roots are still required. No independently sourced held-out efficacy, task-success, cost, or no-regression evidence is recorded. Human license, privacy, security, public-name, rollback, and signed cutover approvals remain outstanding. The December 17 source-manifest inventory for the refreshed PR #22 tree is documented in [the license audit](license-audit.md); its `release_clearance=false` status is not legal approval.
+
+Threadforge remains **not production/cutover ready**. Do not publish another release or retire legacy systems until full documented parity, authoritative migration reconciliation, held-out efficacy and cost gates, independent human approvals, rollback rehearsal, verified release assets, and signed cutover authorization all pass.
+
+## Historical production-readiness recheck — December 11, 2026 (superseded by snapshot above)
 
 PR #25's last cited verified baseline is commit `17a22272fd3bcf363edf1d16f37c7b027d0c27d2` on `codex/procedure-graph-mcp-hardening-20261127`. Exact-head hosted run `48751757350` completed successfully: 35 jobs succeeded, six release/evidence jobs were skipped under pull-request policy, and zero jobs failed. This baseline is documentation-only atop the Go remediation at `cb78ee2fda33856a9319acd8e28bb2a72e671918`; the Windows `pwsh -NoProfile -File .\test.ps1` gate passed 34/34 locally on that code tree. PR #25 subsequently adds the candidate-retention and published-asset fallback changes described below; run `48751757350` does not validate that follow-up. These checks do not establish a release candidate or production authorization.
 

@@ -14,6 +14,7 @@ import hashlib
 import importlib.metadata
 import io
 import json
+import os
 import platform
 import re
 import stat
@@ -123,23 +124,59 @@ def _distribution_file_name(value: Any) -> str:
 
 def _read_regular_file(root: Path, relative: PurePosixPath, maximum: int) -> bytes:
     current = root
+    checked_components: list[tuple[Path, os.stat_result]] = []
     try:
         for index, component in enumerate(relative.parts):
             current = current / component
-            mode = current.lstat().st_mode
-            attributes = getattr(current.lstat(), "st_file_attributes", 0)
+            component_stat = current.lstat()
+            checked_components.append((current, component_stat))
+            mode = component_stat.st_mode
+            attributes = getattr(component_stat, "st_file_attributes", 0)
             reparse_flag = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
             if stat.S_ISLNK(mode) or attributes & reparse_flag:
                 raise LicenseEvidenceError("installed distribution contains a linked license path")
             if index < len(relative.parts) - 1 and not stat.S_ISDIR(mode):
                 raise LicenseEvidenceError("installed distribution has a non-directory license path")
-        if not stat.S_ISREG(current.lstat().st_mode):
+        expected_stat = checked_components[-1][1]
+        if not stat.S_ISREG(expected_stat.st_mode):
             raise LicenseEvidenceError("installed distribution contains a non-regular license file")
-        size = current.stat().st_size
+        size = expected_stat.st_size
         if size > maximum:
             raise LicenseEvidenceError("a Python license-evidence file exceeds its size limit")
-        with current.open("rb") as stream:
-            data = stream.read(maximum + 1)
+        flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
+        flags |= getattr(os, "O_CLOEXEC", 0)
+        descriptor = os.open(current, flags)
+        try:
+            stream = os.fdopen(descriptor, "rb")
+            descriptor = -1
+            with stream:
+                opened_stat = os.fstat(stream.fileno())
+                if (
+                    not stat.S_ISREG(opened_stat.st_mode)
+                    or not expected_stat.st_ino
+                    or (opened_stat.st_dev, opened_stat.st_ino)
+                    != (expected_stat.st_dev, expected_stat.st_ino)
+                ):
+                    raise LicenseEvidenceError("installed distribution license path changed while opening")
+                for checked_path, _ in checked_components:
+                    current_stat = checked_path.lstat()
+                    attributes = getattr(current_stat, "st_file_attributes", 0)
+                    reparse_flag = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
+                    if stat.S_ISLNK(current_stat.st_mode) or attributes & reparse_flag:
+                        raise LicenseEvidenceError("installed distribution contains a linked license path")
+                if opened_stat.st_size > maximum:
+                    raise LicenseEvidenceError("a Python license-evidence file exceeds its size limit")
+                data = stream.read(maximum + 1)
+                final_stat = os.fstat(stream.fileno())
+                if (
+                    (final_stat.st_dev, final_stat.st_ino) != (opened_stat.st_dev, opened_stat.st_ino)
+                    or final_stat.st_size != opened_stat.st_size
+                    or final_stat.st_mtime_ns != opened_stat.st_mtime_ns
+                ):
+                    raise LicenseEvidenceError("installed distribution license file changed while reading")
+        finally:
+            if descriptor >= 0:
+                os.close(descriptor)
     except LicenseEvidenceError:
         raise
     except OSError as error:
@@ -239,7 +276,23 @@ def _license_classifiers(metadata: Message) -> tuple[list[str], int, bool]:
     return sorted(set(selected)), len(license_values), invalid
 
 
-def _metadata_file_digest(distribution: Any, root: Path) -> str | None:
+def _declared_license_file_paths(metadata: Message) -> tuple[list[PurePosixPath], bool]:
+    raw_values = metadata.get_all("License-File", []) or []
+    if len(raw_values) > MAX_LICENSE_FILES:
+        raise LicenseEvidenceError("distribution declares too many License-File metadata paths")
+    paths: dict[str, PurePosixPath] = {}
+    malformed = False
+    for value in raw_values:
+        try:
+            relative = _safe_relative_path(value)
+        except LicenseEvidenceError:
+            malformed = True
+            continue
+        paths[relative.as_posix()] = relative
+    return [paths[key] for key in sorted(paths)], malformed
+
+
+def _metadata_file_relative_path(distribution: Any) -> PurePosixPath | None:
     files = distribution.files
     if files is None:
         return None
@@ -251,10 +304,24 @@ def _metadata_file_digest(distribution: Any, root: Path) -> str | None:
                 matches.append(relative)
     if len(matches) > 1:
         raise LicenseEvidenceError("distribution contains multiple root METADATA files")
-    if not matches:
+    return matches[0] if matches else None
+
+
+def _metadata_file_digest(root: Path, relative: PurePosixPath | None) -> str | None:
+    if relative is None:
         return None
-    data = _read_regular_file(root, matches[0], MAX_METADATA_BYTES)
+    data = _read_regular_file(root, relative, MAX_METADATA_BYTES)
     return _sha256(data)
+
+
+def _distribution_file_path(value: Any) -> str | None:
+    if isinstance(value, str):
+        return value
+    as_posix = getattr(value, "as_posix", None)
+    if not callable(as_posix):
+        return None
+    result = as_posix()
+    return result if isinstance(result, str) else None
 
 
 def _distribution_evidence(
@@ -273,6 +340,8 @@ def _distribution_evidence(
     root = _validate_root(Path(distribution.locate_file("")))
     expression, expression_status, expression_bytes, expression_malformed = _license_expression(metadata)
     classifiers, classifier_count, classifier_malformed = _license_classifiers(metadata)
+    declared_license_paths, declared_license_paths_malformed = _declared_license_file_paths(metadata)
+    metadata_file_relative = _metadata_file_relative_path(distribution)
     legacy_license = metadata.get("License")
     legacy_bytes = str(legacy_license).encode("utf-8", errors="replace") if legacy_license is not None else b""
     if len(legacy_bytes) > MAX_METADATA_BYTES:
@@ -281,17 +350,47 @@ def _distribution_evidence(
 
     files = distribution.files
     license_files: list[dict[str, Any]] = []
+    license_metadata_malformed = expression_malformed or classifier_malformed or declared_license_paths_malformed
     if files is not None:
-        candidates = []
+        candidates: dict[str, PurePosixPath] = {}
+        expected_declared_paths: dict[str, PurePosixPath] = {}
+        if metadata_file_relative is not None:
+            for declared in declared_license_paths:
+                expected = _safe_relative_path(
+                    (metadata_file_relative.parent / "licenses" / declared).as_posix()
+                )
+                expected_declared_paths[expected.as_posix()] = expected
+        else:
+            license_metadata_malformed = license_metadata_malformed or bool(declared_license_paths)
+        declared_path_matches = {path: 0 for path in expected_declared_paths}
         for item in files:
-            if LICENSE_FILENAME_RE.match(_distribution_file_name(item)):
-                candidates.append(_safe_relative_path(item))
-        for relative in sorted(set(candidates), key=lambda item: item.as_posix()):
+            filename_matches = bool(LICENSE_FILENAME_RE.match(_distribution_file_name(item)))
+            item_path = _distribution_file_path(item)
+            declared_path = item_path if item_path in expected_declared_paths else None
+            if not filename_matches and declared_path is None:
+                continue
+            relative = _safe_relative_path(item)
+            if filename_matches:
+                candidates[relative.as_posix()] = relative
+            if declared_path is not None:
+                declared_path_matches[declared_path] += 1
+                candidates[relative.as_posix()] = relative
+
+        if any(count != 1 for count in declared_path_matches.values()):
+            license_metadata_malformed = True
+
+        for relative in (candidates[key] for key in sorted(candidates)):
             if len(license_files) >= MAX_LICENSE_FILES:
                 raise LicenseEvidenceError("Python environment exceeds the 20,000 license-file limit")
             if len(license_payloads) >= MAX_LICENSE_FILES:
                 raise LicenseEvidenceError("Python environment exceeds the 20,000 license-file limit")
-            data = _read_regular_file(root, relative, MAX_SINGLE_FILE_BYTES)
+            try:
+                data = _read_regular_file(root, relative, MAX_SINGLE_FILE_BYTES)
+            except LicenseEvidenceError:
+                if relative.as_posix() in expected_declared_paths:
+                    license_metadata_malformed = True
+                    continue
+                raise
             total_license_bytes[0] += len(data)
             if total_license_bytes[0] > MAX_TOTAL_LICENSE_BYTES:
                 raise LicenseEvidenceError("Python license notices exceed the 128 MiB limit")
@@ -308,13 +407,15 @@ def _distribution_evidence(
                     "sha256": _sha256(data),
                 }
             )
+    elif declared_license_paths:
+        license_metadata_malformed = True
 
     return {
         "name": str(name),
         "normalized_name": normalized_name,
         "version": version,
         "locked": lock_versions.get((normalized_name, version), False),
-        "metadata_file_sha256": _metadata_file_digest(distribution, root),
+        "metadata_file_sha256": _metadata_file_digest(root, metadata_file_relative),
         "license_expression": expression,
         "license_expression_status": expression_status,
         "license_expression_byte_count": expression_bytes,
@@ -327,7 +428,7 @@ def _distribution_evidence(
         "legacy_license_field_byte_count": len(legacy_bytes),
         "legacy_license_field_sha256": _sha256(legacy_bytes) if legacy_license is not None else None,
         "legacy_license_field_truncated_for_digest": legacy_truncated,
-        "license_metadata_malformed": expression_malformed or classifier_malformed,
+        "license_metadata_malformed": license_metadata_malformed,
         "license_files": license_files,
     }
 

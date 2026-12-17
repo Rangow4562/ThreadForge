@@ -11,7 +11,7 @@ def test_browser_extension_candidate_is_source_bound_separate_and_required():
     assert marker in workflow
     job = workflow.split(marker, 1)[1].split("\n  release-candidate-bundle:\n", 1)[0]
 
-    assert "needs: [test, release-source-policy]" in job
+    assert "needs: [test, codeql, release-source-policy]" in job
     assert "github.ref == 'refs/heads/main'" in job
     assert "ref: ${{ github.sha }}" in job
     assert "persist-credentials: false" in job

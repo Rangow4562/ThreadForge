@@ -3,6 +3,7 @@ import { lstat, mkdir, open, readFile, realpath, rename, unlink } from 'node:fs/
 import { randomUUID } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { antigravityManagedMarker } from './antigravity-hook.ts';
 
 export type AntigravityHookScope = 'user' | 'project';
@@ -14,7 +15,7 @@ const antigravityMemoryRunnerMarker = '--threadforge-managed-antigravity-memory=
 const antigravityPlanGateRunnerMarker = '--threadforge-plan-gate=antigravity-v1';
 
 export interface AntigravityHookConfigOptions {
-  command: string;
+  command?: string;
   scope?: AntigravityHookScope;
   projectRoot?: string;
   homeDir?: string;
@@ -43,7 +44,8 @@ interface FileSnapshot {
 
 /** Installs observational hooks into Antigravity's user or project hook file. */
 export async function installAntigravityHooks(options: AntigravityHookConfigOptions): Promise<AntigravityHookChange> {
-  validateCommand(options.command);
+  const command = options.command === undefined ? defaultAntigravityHookCommand() : options.command;
+  validateCommand(command);
   const scope = options.scope ?? 'user';
   const filePath = await configPath(scope, options.projectRoot, options.homeDir, true);
   if (!filePath) throw new Error('unable to resolve Antigravity hook configuration path');
@@ -61,8 +63,8 @@ export async function installAntigravityHooks(options: AntigravityHookConfigOpti
 
     const nextBlock: JsonObject = { ...cleaned.value };
     for (const [event, timeout] of Object.entries(eventTimeouts)) {
-      const command = `${options.command} --hook-event=${event}`;
-      const ref = { type: 'command', command, timeout };
+      const eventCommand = `${command} --hook-event=${event}`;
+      const ref = { type: 'command', command: eventCommand, timeout };
       if (groupedEvents.has(event)) {
         const current = readEventGroups(nextBlock, event);
         nextBlock[event] = [...current, { matcher: '*', hooks: [ref] }];
@@ -76,6 +78,24 @@ export async function installAntigravityHooks(options: AntigravityHookConfigOpti
     await atomicWrite(filePath, snapshot, nextConfig);
     return cleaned.found ? 'updated' : 'installed';
   });
+}
+
+function defaultAntigravityHookCommand(): string {
+  const configModulePath = fileURLToPath(import.meta.url);
+  const sourceMode = configModulePath.endsWith('.ts');
+  const hookModulePath = path.join(path.dirname(configModulePath), `antigravity-hook.${sourceMode ? 'ts' : 'js'}`);
+  const args = [
+    process.execPath,
+    ...(sourceMode ? ['--experimental-strip-types'] : []),
+    hookModulePath,
+    antigravityManagedMarker,
+  ];
+  return args.map(quoteShellArgument).join(' ');
+}
+
+function quoteShellArgument(value: string): string {
+  if (process.platform === 'win32') return `"${value}"`;
+  return `'${value.replaceAll("'", "'\\''")}'`;
 }
 
 /** Removes only marked Threadforge command refs and retains the host config file. */

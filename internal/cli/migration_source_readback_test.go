@@ -941,13 +941,7 @@ func interruptMigrationApplyAndVerifyAtomicRecovery(t *testing.T, migrationID, m
 		_ = command.Wait()
 		t.Fatalf("migration %s did not reach its interruption point; stderr=%s", migrationID, stderr.String())
 	}
-	if err := command.Process.Kill(); err != nil {
-		_ = command.Wait()
-		t.Fatalf("kill migration %s during its open transaction: %v", migrationID, err)
-	}
-	if err := command.Wait(); err == nil {
-		t.Fatalf("migration %s interruption helper exited normally", migrationID)
-	}
+	waitForMigrationCrashHelperExit(t, command)
 
 	database, err := store.Open(databasePath)
 	if err != nil {

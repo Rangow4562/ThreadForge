@@ -89,6 +89,7 @@ import {
   uninstallOpenHandsUserMcpServer,
   updateOpenHandsUserMcpServer,
 } from './openhands-mcp-config.ts';
+import { exportOpenHandsAgentPlugin } from './openhands-agent-plugin.ts';
 import { devinHookEvents, devinManagedMarker, runDevinHook } from './devin-hook.ts';
 import { installDevinHooks, removeDevinHooks, type DevinHookScope } from './devin-hooks-config.ts';
 import { devinDesktopHookEvents, devinDesktopManagedMarker, runDevinDesktopHook } from './devin-desktop-hook.ts';
@@ -137,6 +138,11 @@ import {
 } from './mcp-config.ts';
 import { parseProjectBootstrapHosts, runProjectBootstrapMcp } from './project-bootstrap.ts';
 import {
+  parseProjectMemoryBootstrapHosts,
+  projectMemoryBootstrapMcpHosts,
+  runProjectMemoryBootstrap,
+} from './project-memory-bootstrap.ts';
+import {
   parseProjectInstructionHosts,
   runGooseProcedureBootstrap,
   runProjectInstructionBootstrap,
@@ -180,16 +186,16 @@ export async function runAdapterCLI(args: string[], stdout: NodeJS.WritableStrea
   let primeSubsystem: 'sessions' | undefined;
   let dshSubsystem: 'sessions' | 'mcp' | undefined;
   let clineSubsystem: 'sessions' | 'plugin' | 'mcp' | undefined;
-  let openHandsSubsystem: 'mcp' | undefined;
+  let openHandsSubsystem: 'mcp' | 'plugin' | undefined;
   let projectSkillSubsystem: 'skills' | undefined;
   let aiderAutoReadSubsystem = false;
   let qoderCommandSubsystem: 'commands' | undefined;
-  let bootstrapSubsystem: 'mcp' | 'instructions' | undefined;
+  let bootstrapSubsystem: 'mcp' | 'instructions' | 'memory' | undefined;
   if (!family || !action) {
     stderr.write(`${usage()}\n`);
     return 2;
   }
-  if (family === 'bootstrap' && (action === 'mcp' || action === 'instructions')) {
+  if (family === 'bootstrap' && (action === 'mcp' || action === 'instructions' || action === 'memory')) {
     bootstrapSubsystem = action;
     action = rest[0];
     rest = rest.slice(1);
@@ -460,6 +466,15 @@ export async function runAdapterCLI(args: string[], stdout: NodeJS.WritableStrea
   }
   if (family === 'openhands' && action === 'mcp') {
     openHandsSubsystem = 'mcp';
+    action = rest[0];
+    rest = rest.slice(1);
+    if (!action) {
+      stderr.write(`${usage()}\n`);
+      return 2;
+    }
+  }
+  if (family === 'openhands' && action === 'plugin') {
+    openHandsSubsystem = 'plugin';
     action = rest[0];
     rest = rest.slice(1);
     if (!action) {
@@ -816,6 +831,16 @@ export async function runAdapterCLI(args: string[], stdout: NodeJS.WritableStrea
       stdout.write(`${JSON.stringify({ result })}\n`);
       return 0;
     }
+    if (family === 'openhands' && openHandsSubsystem === 'plugin' && action === 'export') {
+      rejectUnexpected(options, ['project-root', 'skill-file', 'sha256']);
+      const result = await exportOpenHandsAgentPlugin({
+        projectRoot,
+        skillFile: required(options, 'skill-file'),
+        sha256: required(options, 'sha256'),
+      });
+      stdout.write(`${JSON.stringify(result)}\n`);
+      return 0;
+    }
     if (family === 'cline' && clineSubsystem === 'sessions' && action === 'sync') {
       rejectUnexpected(options, ['cline-dir', 'vscode-storage-dir', 'state-path', 'endpoint', 'max-sessions', 'interval'], [], ['print', 'include-content', 'watch']);
       const syncOptions = {
@@ -870,6 +895,30 @@ export async function runAdapterCLI(args: string[], stdout: NodeJS.WritableStrea
       }
       rejectUnexpected(options, ['project-root', 'hosts']);
       const result = await runProjectInstructionBootstrap(action, projectRoot, hosts);
+      stdout.write(`${JSON.stringify(result)}\n`);
+      return result.status === 'partial' ? 1 : 0;
+    }
+    if (family === 'bootstrap' && bootstrapSubsystem === 'memory') {
+      const hosts = parseProjectMemoryBootstrapHosts(required(options, 'hosts'));
+      const mcpHosts = projectMemoryBootstrapMcpHosts(hosts);
+      if (action === 'uninstall') {
+        rejectUnexpected(options, ['project-root', 'hosts']);
+        const result = await runProjectMemoryBootstrap('uninstall', projectRoot, hosts);
+        stdout.write(`${JSON.stringify(result)}\n`);
+        return result.status === 'partial' ? 1 : 0;
+      }
+      if (action !== 'plan' && action !== 'install' && action !== 'update') {
+        throw new Error('bootstrap memory action must be plan, install, update, or uninstall');
+      }
+      rejectUnexpected(options, ['project-root', 'hosts', 'command'], ['arg']);
+      if (mcpHosts.length === 0 && (options.values.has('command') || options.repeated.has('arg'))) {
+        throw new Error('--command and --arg require at least one host with managed project MCP configuration');
+      }
+      const command = mcpHosts.length > 0 ? required(options, 'command') : undefined;
+      const mcpArgs = mcpHosts.length > 0
+        ? await buildManagedMcpArgs(projectRoot, options.repeated.get('arg') ?? [])
+        : undefined;
+      const result = await runProjectMemoryBootstrap(action, projectRoot, hosts, command, mcpArgs);
       stdout.write(`${JSON.stringify(result)}\n`);
       return result.status === 'partial' ? 1 : 0;
     }
@@ -1655,7 +1704,7 @@ export async function runAdapterCLI(args: string[], stdout: NodeJS.WritableStrea
       result = await installAntigravityHooks({
         scope: antigravityScope as AntigravityHookScope,
         ...(antigravityScope === 'project' ? { projectRoot } : {}),
-        command: required(options, 'command'),
+        ...(options.values.has('command') ? { command: required(options, 'command') } : {}),
       });
     } else if (family === 'antigravity' && action === 'uninstall') {
       rejectUnexpected(options, ['scope', 'project-root']);
@@ -1926,7 +1975,7 @@ function usage(): string {
     '  npm run adapter -- cursor uninstall --project-root <absolute-path>',
     '  npm run adapter -- codex install|update --project-root <absolute-path> --command <shell-command-with-marker>',
     '  npm run adapter -- codex uninstall --project-root <absolute-path>',
-    '  npm run adapter -- antigravity install|update [--scope user|project] [--project-root <absolute-path>] --command <shell-command-with-marker>',
+    '  npm run adapter -- antigravity install|update [--scope user|project] [--project-root <absolute-path>] [--command <custom-shell-command-with-marker>]',
     '  npm run adapter -- antigravity uninstall [--scope user|project] [--project-root <absolute-path>]',
     '  npm run adapter -- antigravity memory install|update --scope project --project-root <absolute-path> --command <threadforge-memory-hook-command-with-markers> [--task-id <id> [--session-id <id>] | --discover-active-task] [--max-task-entries 1-20]',
     '  npm run adapter -- antigravity memory uninstall --scope project --project-root <absolute-path>',
@@ -1953,6 +2002,7 @@ function usage(): string {
     '  npm run adapter -- openhands install|update --project-root <absolute-path> [--command-template <command-with-{event}-and-marker>]',
     '  npm run adapter -- openhands uninstall --project-root <absolute-path>',
     '  npm run adapter -- openhands mcp install|update|uninstall|status [--config-path <absolute-user-config-path>] [--command <threadforge-executable>] [--expected-command <current-executable>]',
+    '  npm run adapter -- openhands plugin export --project-root <absolute-path> --skill-file <exported-SKILL.md> --sha256 <export-digest>',
     '  npm run adapter -- openhands hook <session_start|user_prompt_submit|pre_tool_use|post_tool_use|stop|session_end> --threadforge-openhands-hook=v1',
     '  npm run adapter -- hermes hooks print-config [--command-template <command-with-{event}-and-marker>]',
     '  npm run adapter -- hermes hook <event> --threadforge-hermes-hook=v1',
@@ -2011,6 +2061,8 @@ function usage(): string {
     '  npm run adapter -- mcp uninstall --host <claude-code|command-code|github-copilot|qoder|zcode|kimi-code|cursor|antigravity|gemini-cli|qwen-code|opencode|codex-cli|chatgpt-desktop-codex|codex-ide> --project-root <absolute-path> [--name threadforge]',
     '  npm run adapter -- bootstrap mcp plan|install|update --project-root <absolute-path> --hosts <claude-code|command-code|github-copilot|qoder|zcode|kimi-code|cursor|antigravity|gemini-cli|qwen-code|codex-cli|chatgpt-desktop-codex|codex-ide|opencode,...> --command <executable> --arg mcp --arg serve --arg --project-root --arg <same-project-root>',
     '  npm run adapter -- bootstrap mcp uninstall --project-root <absolute-path> --hosts <comma-separated-supported-hosts>',
+    '  npm run adapter -- bootstrap memory plan|install|update --project-root <absolute-path> --hosts <supported-hosts> --command <executable> --arg mcp --arg serve --arg --project-root --arg <same-project-root>',
+    '  npm run adapter -- bootstrap memory uninstall --project-root <absolute-path> --hosts <comma-separated-supported-hosts>',
     '  npm run adapter -- bootstrap instructions plan|install|update|uninstall --project-root <absolute-path> --hosts <claude-code|command-code|cursor|antigravity|gemini-cli|codex-cli|chatgpt-desktop-codex|codex-ide|opencode|qwen-code|github-copilot|zcode|kimi-code|qoder|deepseek-harness|goose|cline,...>',
     '  npm run adapter -- cline skills install|uninstall --project-root <absolute-path> --skill-file <exported-SKILL.md> --sha256 <export-digest>',
     '  npm run adapter -- cline plugin install|update|uninstall|status [--scope user --cline-dir <absolute-path> | --scope project --project-root <absolute-path>]',

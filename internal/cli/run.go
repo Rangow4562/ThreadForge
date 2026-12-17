@@ -47,7 +47,7 @@ import (
 // checked-in value aligned with the most recently published CLI release.
 var version = "0.5.0"
 
-const maxGraphBytes = 2 << 20
+const maxGraphBytes = proceduregraph.MaxGraphBytes
 
 func Run(args []string, stdout, stderr io.Writer) int {
 	return RunWithInput(args, os.Stdin, stdout, stderr)
@@ -2806,6 +2806,9 @@ func learningSourceFingerprints(projectRoot string, graph proceduregraph.Graph, 
 			continue
 		}
 		path := event.File.Path
+		if hasParentPathSegment(path) {
+			continue
+		}
 		if filepath.IsAbs(path) {
 			absolute, err := filepath.Abs(path)
 			if err != nil {
@@ -2817,7 +2820,11 @@ func learningSourceFingerprints(projectRoot string, graph proceduregraph.Graph, 
 			}
 			path = relative
 		}
-		path = filepath.ToSlash(filepath.Clean(path))
+		if hasParentPathSegment(path) {
+			continue
+		}
+		normalizedPath := strings.ReplaceAll(path, `\`, "/")
+		path = filepath.ToSlash(filepath.Clean(filepath.FromSlash(normalizedPath)))
 		if err := proceduregraph.ValidateRepositoryPath(path); err != nil || !proceduregraph.ApplicableToPath(graph, path) {
 			continue
 		}
@@ -2835,6 +2842,15 @@ func learningSourceFingerprints(projectRoot string, graph proceduregraph.Graph, 
 	}
 	sort.Strings(ordered)
 	return procedurefiles.FingerprintSources(projectRoot, ordered)
+}
+
+func hasParentPathSegment(value string) bool {
+	for _, segment := range strings.Split(strings.ReplaceAll(value, `\`, "/"), "/") {
+		if segment == ".." {
+			return true
+		}
+	}
+	return false
 }
 
 func decodeJSONBytes(data []byte, target any) error {
@@ -4544,16 +4560,23 @@ func guideProcedure(args []string, stdout, stderr io.Writer) int {
 	seed := fs.String("seed", "", "starting node identifier")
 	hops := fs.Int("hops", 2, "maximum graph hops (0-8)")
 	maxNodes := fs.Int("max-nodes", 32, "maximum returned nodes (1-256)")
+	var paths, modules repeatedStringFlag
+	fs.Var(&paths, "path", "repository-relative path for applicability (repeatable, max 64)")
+	fs.Var(&modules, "module", "module name for applicability (repeatable, max 64)")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
 	if *file == "" || *seed == "" || fs.NArg() != 0 {
-		_, _ = fmt.Fprintln(stderr, "usage: threadforge procedure guide --file <path> --seed <node> [--hops 2] [--max-nodes 32]")
+		_, _ = fmt.Fprintln(stderr, "usage: threadforge procedure guide --file <path> --seed <node> [--path <relative-path> ...] [--module <name> ...] [--hops 2] [--max-nodes 32]")
 		return 2
 	}
 	graph, err := readGraph(*file)
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, err)
+		return 1
+	}
+	if !proceduregraph.ApplicableToScope(graph, paths, modules) {
+		_, _ = fmt.Fprintln(stderr, "procedure applicability is incomplete or does not match the supplied --path/--module context; guidance withheld")
 		return 1
 	}
 	result, err := proceduregraph.BoundedNeighborhood(graph, []string{*seed}, *hops, *maxNodes)
@@ -4620,7 +4643,7 @@ Commands:
   team identity generate --private-key <path> --public-key <path>
   team trust validate --file <policy.json>
   team trust install --file <policy.json> --expected-sha256 <trusted-digest>
-  team recovery snapshot --id <safe-id> [--db <path>]
+  team recovery snapshot --id <safe-id> [--db <path>] [--include-traces]
   team recovery verify --id <safe-id> [--kind snapshot|restore]
   team recovery restore --snapshot-id <id> --restore-id <new-id> --confirm-restore-id <same-id> --reason <text>
   team recovery activate --restore-id <staged-id> --activation-id <new-id> --confirm-activation-id <same-id> --reason <text> [--identity-key <private-key.json>]
@@ -4727,5 +4750,5 @@ Commands:
   procedure show --id <id> [--db <path>]
   procedure list --project-id <id> [--db <path>]
   procedure audit --id <id> [--db <path>]
-  procedure guide --file <path> --seed <node> [--hops 2] [--max-nodes 32]`)+"\n")
+  procedure guide --file <path> --seed <node> [--path <relative-path> ...] [--module <name> ...] [--hops 2] [--max-nodes 32]`)+"\n")
 }

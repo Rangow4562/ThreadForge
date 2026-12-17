@@ -16,6 +16,14 @@ VERIFIER = importlib.util.module_from_spec(SCRIPT_SPEC)
 sys.modules[SCRIPT_SPEC.name] = VERIFIER
 SCRIPT_SPEC.loader.exec_module(VERIFIER)
 
+RESOLVER_PATH = SCRIPT_PATH.with_name("resolve_published_release_candidate.py")
+RESOLVER_SPEC = importlib.util.spec_from_file_location("threadforge_release_candidate_resolver", RESOLVER_PATH)
+if RESOLVER_SPEC is None or RESOLVER_SPEC.loader is None:
+    raise RuntimeError("could not load the release-candidate resolver")
+RESOLVER = importlib.util.module_from_spec(RESOLVER_SPEC)
+sys.modules[RESOLVER_SPEC.name] = RESOLVER
+RESOLVER_SPEC.loader.exec_module(RESOLVER)
+
 
 VERSION = "1.2.3"
 TAG = f"v{VERSION}"
@@ -359,3 +367,244 @@ def test_rejects_link_in_downloaded_asset_directory(tmp_path, monkeypatch):
             repository="example/threadforge",
             run=run_with_link,
         )
+
+
+def test_candidate_bundle_retention_covers_delayed_post_publication_verification():
+    workflow_path = SCRIPT_PATH.parents[1] / ".github" / "workflows" / "threadforge-tests.yml"
+    workflow = workflow_path.read_text(encoding="utf-8")
+    marker = "      - name: Upload complete release-candidate bundle\n"
+    assert marker in workflow
+    upload = workflow.split(marker, 1)[1].split("\n  license-review-index:\n", 1)[0]
+
+    assert "name: threadforge-release-candidate-${{ steps.release.outputs.version }}" in upload
+    assert "retention-days: 90" in upload
+
+
+def test_candidate_resolution_requires_exact_successful_tag_push():
+    runs = [
+        {
+            "databaseId": 100,
+            "headSha": SOURCE_COMMIT,
+            "headBranch": TAG,
+            "event": "push",
+            "status": "completed",
+            "conclusion": "success",
+            "createdAt": "2026-12-10T10:00:00Z",
+        },
+        {
+            "databaseId": 101,
+            "headSha": "b" * 40,
+            "headBranch": TAG,
+            "event": "push",
+            "status": "completed",
+            "conclusion": "success",
+            "createdAt": "2026-12-12T10:00:00Z",
+        },
+        {
+            "databaseId": 102,
+            "headSha": SOURCE_COMMIT,
+            "headBranch": "main",
+            "event": "push",
+            "status": "completed",
+            "conclusion": "success",
+            "createdAt": "2026-12-13T10:00:00Z",
+        },
+        {
+            "databaseId": 103,
+            "headSha": SOURCE_COMMIT,
+            "headBranch": TAG,
+            "event": "push",
+            "status": "completed",
+            "conclusion": "failure",
+            "createdAt": "2026-12-14T10:00:00Z",
+        },
+        {
+            "databaseId": 104,
+            "headSha": SOURCE_COMMIT,
+            "headBranch": TAG,
+            "event": "push",
+            "status": "completed",
+            "conclusion": "success",
+            "createdAt": "2026-12-11T10:00:00Z",
+        },
+    ]
+
+    assert RESOLVER.select_candidate_run(runs, tag=TAG, source_commit=SOURCE_COMMIT) == 104
+
+
+def test_candidate_resolution_prefers_the_exact_run_artifact(tmp_path):
+    output_root = tmp_path / "runner-temp"
+    output_root.mkdir()
+    commands = []
+    runs = [{
+        "databaseId": 104,
+        "headSha": SOURCE_COMMIT,
+        "headBranch": TAG,
+        "event": "push",
+        "status": "completed",
+        "conclusion": "success",
+        "createdAt": "2026-12-11T10:00:00Z",
+    }]
+
+    def run(command, **kwargs):
+        commands.append(command)
+        if command[1:3] == ["run", "list"]:
+            return subprocess.CompletedProcess(command, 0, json.dumps(runs), "")
+        if command[1:3] == ["run", "download"]:
+            destination = Path(command[command.index("--dir") + 1])
+            (destination / "checksums.txt").write_text("attested candidate\n", encoding="utf-8")
+            return subprocess.CompletedProcess(command, 0, "", "")
+        raise AssertionError(f"unexpected GitHub command: {command}")
+
+    result = RESOLVER.resolve_candidate_bundle(
+        repository="example/threadforge",
+        tag=TAG,
+        version=VERSION,
+        source_commit=SOURCE_COMMIT,
+        output_root=output_root,
+        run=run,
+    )
+
+    assert result == {
+        "candidate_run_id": 104,
+        "directory": str(output_root / "threadforge-release-candidate-artifact"),
+        "source": "actions-artifact",
+    }
+    assert len(commands) == 2
+    assert commands[1][3] == "104"
+    assert not any(command[1:3] == ["release", "download"] for command in commands)
+
+
+@pytest.mark.parametrize("artifact_failure", ["download-error", "empty-artifact", "timeout"])
+def test_candidate_resolution_falls_back_to_release_assets_when_artifact_is_unavailable(tmp_path, artifact_failure):
+    output_root = tmp_path / "runner-temp"
+    output_root.mkdir()
+    commands = []
+    runs = [{
+        "databaseId": 104,
+        "headSha": SOURCE_COMMIT,
+        "headBranch": TAG,
+        "event": "push",
+        "status": "completed",
+        "conclusion": "success",
+        "createdAt": "2026-12-11T10:00:00Z",
+    }]
+
+    def run(command, **kwargs):
+        commands.append(command)
+        if command[1:3] == ["run", "list"]:
+            return subprocess.CompletedProcess(command, 0, json.dumps(runs), "")
+        if command[1:3] == ["run", "download"]:
+            if artifact_failure == "timeout":
+                raise subprocess.TimeoutExpired(command, timeout=RESOLVER.BUNDLE_DOWNLOAD_TIMEOUT_SECONDS)
+            status = 1 if artifact_failure == "download-error" else 0
+            return subprocess.CompletedProcess(command, status, "", "artifact unavailable")
+        if command[1:3] == ["release", "download"]:
+            destination = Path(command[command.index("--dir") + 1])
+            (destination / "checksums.txt").write_text("published candidate input\n", encoding="utf-8")
+            return subprocess.CompletedProcess(command, 0, "", "")
+        raise AssertionError(f"unexpected GitHub command: {command}")
+
+    result = RESOLVER.resolve_candidate_bundle(
+        repository="example/threadforge",
+        tag=TAG,
+        version=VERSION,
+        source_commit=SOURCE_COMMIT,
+        output_root=output_root,
+        run=run,
+    )
+
+    release_dir = output_root / "threadforge-published-release-assets"
+    assert result == {
+        "candidate_run_id": 104,
+        "directory": str(release_dir),
+        "source": "published-release-assets",
+    }
+    assert (release_dir / "checksums.txt").is_file()
+    assert [command[1:3] for command in commands] == [["run", "list"], ["run", "download"], ["release", "download"]]
+
+
+def test_candidate_resolution_fails_closed_when_both_download_sources_are_unavailable(tmp_path):
+    output_root = tmp_path / "runner-temp"
+    output_root.mkdir()
+    runs = [{
+        "databaseId": 104,
+        "headSha": SOURCE_COMMIT,
+        "headBranch": TAG,
+        "event": "push",
+        "status": "completed",
+        "conclusion": "success",
+        "createdAt": "2026-12-11T10:00:00Z",
+    }]
+
+    def run(command, **kwargs):
+        if command[1:3] == ["run", "list"]:
+            return subprocess.CompletedProcess(command, 0, json.dumps(runs), "")
+        return subprocess.CompletedProcess(command, 1, "", "credential gho_private")
+
+    with pytest.raises(RESOLVER.CandidateBundleResolutionError, match="exact candidate artifact and published release assets are unavailable"):
+        RESOLVER.resolve_candidate_bundle(
+            repository="example/threadforge",
+            tag=TAG,
+            version=VERSION,
+            source_commit=SOURCE_COMMIT,
+            output_root=output_root,
+            run=run,
+        )
+
+
+def test_candidate_resolution_rejects_no_exact_success_before_download(tmp_path):
+    output_root = tmp_path / "runner-temp"
+    output_root.mkdir()
+    commands = []
+
+    def run(command, **kwargs):
+        commands.append(command)
+        return subprocess.CompletedProcess(command, 0, "[]", "")
+
+    with pytest.raises(RESOLVER.CandidateBundleResolutionError, match="no successful candidate run"):
+        RESOLVER.resolve_candidate_bundle(
+            repository="example/threadforge",
+            tag=TAG,
+            version=VERSION,
+            source_commit=SOURCE_COMMIT,
+            output_root=output_root,
+            run=run,
+        )
+    assert len(commands) == 1
+
+
+def test_candidate_resolution_rejects_unsafe_identity_before_commands(tmp_path):
+    output_root = tmp_path / "runner-temp"
+    output_root.mkdir()
+    commands = []
+
+    def run(command, **kwargs):
+        commands.append(command)
+        return subprocess.CompletedProcess(command, 0, "[]", "")
+
+    with pytest.raises(RESOLVER.CandidateBundleResolutionError, match="repository"):
+        RESOLVER.resolve_candidate_bundle(
+            repository="../threadforge",
+            tag=TAG,
+            version=VERSION,
+            source_commit=SOURCE_COMMIT,
+            output_root=output_root,
+            run=run,
+        )
+    assert commands == []
+
+
+def test_post_publication_workflow_wires_tested_candidate_resolver_to_provenance_verifier():
+    workflow_path = SCRIPT_PATH.parents[1] / ".github" / "workflows" / "threadforge-published-release-verification.yml"
+    workflow = workflow_path.read_text(encoding="utf-8")
+    download_step = workflow.split("      - name: Download the exact tag candidate bundle\n", 1)[1].split(
+        "\n      - name: Verify published assets against candidate provenance", 1
+    )[0]
+    verify_step = workflow.split("      - name: Verify published assets against candidate provenance\n", 1)[1]
+
+    assert "scripts/resolve_published_release_candidate.py" in download_step
+    assert "--source-commit \"$SOURCE_COMMIT\"" in download_step
+    assert "CANDIDATE_SOURCE: ${{ steps.candidate.outputs.source }}" in verify_step
+    assert '--bundle-dir "$CANDIDATE_DIR"' in verify_step
+    assert "CANDIDATE_DIR: ${{ steps.candidate.outputs.directory }}" in verify_step

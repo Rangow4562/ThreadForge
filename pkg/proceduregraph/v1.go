@@ -908,7 +908,10 @@ func boundedWildcardPattern(value string) bool {
 func applicabilityWorkWithinLimit(g Graph) bool {
 	checks := 0
 	for _, pattern := range g.Applicability.Paths {
-		if strings.HasSuffix(pattern, "/**") || !strings.ContainsAny(pattern, "*?[") {
+		if strings.HasSuffix(pattern, "/**") {
+			pattern = strings.TrimSuffix(pattern, "/**")
+		}
+		if !strings.ContainsAny(pattern, "*?[") {
 			continue
 		}
 		checks += len(g.SourceFiles)

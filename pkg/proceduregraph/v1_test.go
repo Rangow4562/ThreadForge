@@ -160,6 +160,19 @@ func TestValidateBoundsExpensiveApplicabilityComparisons(t *testing.T) {
 	if err := Validate(g); err == nil || !strings.Contains(err.Error(), "wildcard-to-source comparisons") {
 		t.Fatalf("Validate() error = %v, want comparison-budget rejection", err)
 	}
+
+	recursive := passingGraph()
+	recursive.Applicability.Paths = []string{"src/*/**"}
+	recursive.SourceFiles = make([]PathFingerprint, maxExpensivePathMatches+1)
+	for i := range recursive.SourceFiles {
+		recursive.SourceFiles[i] = PathFingerprint{
+			Path:   fmt.Sprintf("src/pkg-%d/file.go", i),
+			SHA256: strings.Repeat("a", 64),
+		}
+	}
+	if err := Validate(recursive); err == nil || !strings.Contains(err.Error(), "wildcard-to-source comparisons") {
+		t.Fatalf("Validate() error = %v, want recursive-prefix comparison-budget rejection", err)
+	}
 }
 
 func TestValidateAcceptsBoundedGraphAtCollectionLimits(t *testing.T) {

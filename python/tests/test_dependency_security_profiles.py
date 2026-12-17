@@ -22,6 +22,10 @@ def test_optional_inference_profiles_keep_setuptools_on_patched_versions():
         "vllm>=0.32,<1; python_version < '3.12' and sys_platform == 'linux'"
         in serving_requirements
     )
+    assert (
+        "transformers<5.26; python_version < '3.12' and sys_platform == 'linux'"
+        in serving_requirements
+    )
 
     setuptools_versions = {
         package["version"] for package in lock["package"] if package["name"] == "setuptools"
@@ -47,3 +51,29 @@ def test_optional_inference_profiles_keep_setuptools_on_patched_versions():
     serving_edges = project["optional-dependencies"]["serving"]
     vllm_profiles = [edge.get("marker") for edge in serving_edges if edge["name"] == "vllm"]
     assert vllm_profiles == ["python_full_version < '3.12' and sys_platform == 'linux'"]
+
+
+def test_serving_transformers_lock_respects_platform_specific_vllm_bound():
+    lock = tomllib.loads((ROOT / "uv.lock").read_text(encoding="utf-8"))
+    project = next(package for package in lock["package"] if package["name"] == "threadforge-python")
+    transformers_edges = [
+        edge
+        for edge in project["optional-dependencies"]["serving"]
+        if edge["name"] == "transformers"
+    ]
+
+    linux_edge = next(
+        edge
+        for edge in transformers_edges
+        if edge.get("marker") == "python_full_version < '3.12' and sys_platform == 'linux'"
+    )
+    linux_version = tuple(int(part) for part in linux_edge["version"].split(".")[:2])
+    assert linux_version < (5, 26)
+
+    other_platform_edge = next(
+        edge
+        for edge in transformers_edges
+        if edge.get("marker") == "python_full_version >= '3.12' or sys_platform != 'linux'"
+    )
+    other_platform_version = tuple(int(part) for part in other_platform_edge["version"].split(".")[:2])
+    assert other_platform_version >= (5, 26)

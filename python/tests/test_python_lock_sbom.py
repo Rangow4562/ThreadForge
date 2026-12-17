@@ -54,8 +54,8 @@ def test_spdx_covers_full_locked_all_extras_graph_without_license_claims_or_path
     root = next(package for package in packages if package["name"] == "threadforge-python")
 
     assert document["spdxVersion"] == "SPDX-2.3"
-    assert summary["package_record_count"] == 279
-    assert len(packages) == 279
+    assert summary["package_record_count"] == 284
+    assert len(packages) == 284
     assert summary["dependency_relationship_count"] > 546
     assert root["versionInfo"] == "0.5.6"
     assert root["primaryPackagePurpose"] == "APPLICATION"

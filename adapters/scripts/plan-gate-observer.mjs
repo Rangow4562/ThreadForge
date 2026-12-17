@@ -34,6 +34,8 @@ try {
   try {
     const result = JSON.parse(stdout.toString('utf8'));
     if (result?.decision === 'allow' || result?.decision === 'deny') decision = result.decision;
+    else if (result?.hookSpecificOutput?.permissionDecision === 'deny') decision = 'deny';
+    else if (result?.hookSpecificOutput?.permissionDecision === 'allow') decision = 'allow';
   } catch { /* Record only that the guard output was not a recognized decision. */ }
   writeAudit({
     decision,
@@ -44,11 +46,11 @@ try {
   if (stdout.length > 0) process.stdout.write(stdout);
   if (stderr.length > 0) process.stderr.write(stderr);
   if (child.error) {
-    process.stderr.write('Threadforge Antigravity plan-gate smoke runner failed.\n');
+    process.stderr.write('Threadforge plan-gate observer could not run the guard.\n');
     process.exitCode = 1;
   } else process.exitCode = Number.isInteger(child.status) ? child.status : 1;
 } catch {
   try { writeAudit({ decision: 'invalid', exit_code: 1, request_bytes: 0, response_bytes: 0 }); } catch { /* Keep failure content-free. */ }
-  process.stderr.write('Threadforge Antigravity plan-gate smoke runner failed.\n');
+  process.stderr.write('Threadforge plan-gate observer failed.\n');
   process.exitCode = 1;
 }

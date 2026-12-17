@@ -1,0 +1,75 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://threadforge.invalid/schema/procedure-read-v1.schema.json",
+  "title": "Threadforge Procedure Read v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "procedure_id",
+    "revision",
+    "status",
+    "freshness",
+    "gaps",
+    "action_ready",
+    "guidance_only",
+    "execution_authorized"
+  ],
+  "properties": {
+    "schema_version": { "const": "threadforge.procedure-read.v1" },
+    "procedure_id": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "revision": { "type": "integer", "minimum": 1 },
+    "status": { "enum": ["complete", "incomplete", "stale"] },
+    "freshness": { "enum": ["verified", "unverified", "stale"] },
+    "gaps": {
+      "type": "array",
+      "maxItems": 1,
+      "items": { "type": "string", "minLength": 1, "maxLength": 512 }
+    },
+    "action_ready": { "const": false },
+    "guidance_only": { "const": true },
+    "execution_authorized": { "const": false },
+    "procedure": {
+      "$ref": "https://threadforge.invalid/schema/procedure-graph-v1.schema.json"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": { "status": { "const": "complete" } },
+        "required": ["status"]
+      },
+      "then": {
+        "required": ["procedure"],
+        "properties": {
+          "freshness": { "const": "verified" },
+          "gaps": { "maxItems": 0 }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": { "status": { "const": "stale" } },
+        "required": ["status"]
+      },
+      "then": {
+        "required": ["gaps"],
+        "not": { "required": ["procedure"] },
+        "properties": { "gaps": { "minItems": 1 } }
+      }
+    },
+    {
+      "if": {
+        "properties": { "status": { "const": "incomplete" } },
+        "required": ["status"]
+      },
+      "then": {
+        "required": ["gaps"],
+        "properties": {
+          "freshness": { "enum": ["unverified", "verified"] },
+          "gaps": { "minItems": 1 }
+        }
+      }
+    }
+  ]
+}

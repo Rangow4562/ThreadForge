@@ -404,10 +404,25 @@ func CreateSnapshot(product Product, sourceRoot, dataRoot string) (Manifest, err
 	return CreateSnapshotWithOptions(product, sourceRoot, dataRoot, InspectOptions{})
 }
 
+func validateSnapshotSource(manifest Manifest) error {
+	// Mancode's source-set contract requires a project component even when only
+	// the separate coordination roots contain migration records.
+	if manifest.Product == Mancode {
+		return nil
+	}
+	if manifest.Summary.FilesScanned == 0 {
+		return errors.New("migration snapshot has no eligible source files; verify --root with migrate inspect; empty source roots cannot be snapshotted")
+	}
+	return nil
+}
+
 func CreateSnapshotWithOptions(product Product, sourceRoot, dataRoot string, options InspectOptions) (Manifest, error) {
 	var inspectedFiles []scannedFile
 	manifest, err := inspectWithOptions(product, sourceRoot, &inspectedFiles, options)
 	if err != nil {
+		return Manifest{}, err
+	}
+	if err := validateSnapshotSource(manifest); err != nil {
 		return Manifest{}, err
 	}
 	for _, entry := range manifest.Files {
@@ -654,6 +669,9 @@ func loadSnapshot(manifestPath string, validatePrivateArtifacts bool) (Manifest,
 		return Manifest{}, fmt.Errorf("decode migration manifest: %w", err)
 	}
 	if err := VerifyManifest(manifest); err != nil {
+		return Manifest{}, err
+	}
+	if err := validateSnapshotSource(manifest); err != nil {
 		return Manifest{}, err
 	}
 	var totalSnapshotBytes int64
@@ -1956,7 +1974,7 @@ func hashFile(name string) (string, error) {
 }
 
 func safeRelative(value string) bool {
-	if value == "" || filepath.IsAbs(value) || strings.Contains(value, "\\") {
+	if value == "" || filepath.IsAbs(value) || strings.ContainsAny(value, "\\:") {
 		return false
 	}
 	clean := filepath.ToSlash(filepath.Clean(filepath.FromSlash(value)))

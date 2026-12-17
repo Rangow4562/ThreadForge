@@ -217,6 +217,8 @@ threadforge mcp print-config --project-root . --command threadforge --format jso
 threadforge bootstrap mcp install --host claude-code --project-root .
 ```
 
+The TypeScript adapter package also has an explicit project setup workflow that combines advisory instructions with managed MCP configuration where supported; see [integrated project memory bootstrap](docs/project-memory-bootstrap.md).
+
 ---
 
 ## Technical Deep Dives

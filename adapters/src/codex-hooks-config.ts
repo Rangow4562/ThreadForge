@@ -111,7 +111,7 @@ export async function installCodexProjectPlanGateHook(projectRoot: string, comma
     const cleaned = removeManagedHooks(hooks, codexPlanGateManagedMarker);
     const next: JsonObject = { ...cleaned.value };
     next.PreToolUse = [...readEventRefs(next, 'PreToolUse'), {
-      matcher: '^(apply_patch|exec_command)$',
+      matcher: '^(apply_patch|Bash|exec_command)$',
       hooks: [{ type: 'command', command, timeout: 5 }],
     }];
     config.hooks = next;

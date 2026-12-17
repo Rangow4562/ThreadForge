@@ -65,6 +65,7 @@
     "./prime-history": "./dist/prime-history.js",
     "./openhands-hook": "./dist/openhands-hook.js",
     "./openhands-hooks-config": "./dist/openhands-hooks-config.js",
+    "./openhands-agent-plugin": "./dist/openhands-agent-plugin.js",
     "./openhands-skill-config": "./dist/openhands-skill-config.js",
     "./kimi-code-skill-config": "./dist/kimi-code-skill-config.js",
     "./zcode-skill-config": "./dist/zcode-skill-config.js",

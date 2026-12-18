@@ -1,6 +1,6 @@
 # Goose OTLP guidance
 
-Threadforge supports a reversible manager for Goose's two top-level OTLP YAML settings, sanitized read-only status/validation, and a separate local session-history poller. This remains a partial integration: it does not install Goose hooks, and no installed Goose version has yet been exercised here. See [Goose local session history](goose-history.md).
+Threadforge supports a reversible manager for Goose's two top-level OTLP YAML settings, sanitized read-only status/validation, and a separate local session-history poller. This remains a partial integration: it does not install Goose hooks, and installed-host evidence below covers config parsing only—not live OTLP delivery. See [Goose local session history](goose-history.md).
 
 ## Manage the local OTLP configuration
 
@@ -15,6 +15,10 @@ npm.cmd run adapter -- goose otel uninstall
 On Windows the default config path is `%APPDATA%\Block\goose\config\config.yaml`; on macOS/Linux it is `~/.config/goose/config.yaml`. Verify the path used by the installed Goose version before relying on automatic setup.
 
 Goose GenAI spans may contain prompts, outputs, reasoning, and tool metadata. Because its OTLP config has no Threadforge-controlled content filter, `install` and `update` require the explicit `--allow-content-capture` acknowledgement. The generated endpoint is loopback-only, so captured data is directed to the local receiver by default. Goose's runtime environment can override or disable the YAML settings; an environment override can also redirect telemetry, so verify the environment that actually launches Goose. Threadforge does not configure remote forwarding through this manager.
+
+## Installed config-load smoke — December 18, 2026
+
+On Windows, Goose CLI `1.64.0` was run from its [official release archive](https://github.com/aaif-goose/goose/releases/tag/v1.64.0), whose SHA-256 was verified as `a02da1200886369806c601bc0772acfdd8da6814d20b936a6ff3928b6537ba60`. At Threadforge commit `cc56d72aa67f9af99f3bae23ac4a2c69ebe8dbdb`, the adapter installed and updated the config under an isolated temporary `%APPDATA%`; `goose info --verbose` exited successfully and showed the loopback endpoint plus the updated 20,000 ms timeout. The adapter then uninstalled its block and removed the config it had created. Goose telemetry was disabled for the process and HTTP(S)/ALL proxy variables pointed to loopback port 9. No provider check, model request, or OTLP delivery was attempted. This verifies config discovery/parsing and reversible file lifecycle for one Goose version only; it does not establish telemetry delivery, host-version range, or Goose parity.
 
 Lifecycle commands emit the path-free `threadforge.goose-otel-config.v1` result described by [`schema/goose-otel-config-v1.schema.json`](../schema/goose-otel-config-v1.schema.json). Install/update results distinguish possible local capture from removal/absence; the schema rejects remote endpoint classes, missing consent, out-of-range timeouts, and path-bearing fields.
 

@@ -6,7 +6,7 @@
   "additionalProperties": false,
   "required": [
     "schema_version", "goose_version", "provider", "provider_chat_requests",
-    "normalized_goose_otlp_events", "config_install_verified", "config_update_verified",
+    "normalized_goose_otlp_events", "goose_response_verified", "config_install_verified", "config_update_verified",
     "goose_config_load_verified", "telemetry_delivery_verified", "config_uninstall_verified",
     "real_model_invocations", "prompt_or_trace_content_in_report", "execution_authorized",
     "cutover_evidence_eligible", "temporary_workspace_removed"
@@ -17,6 +17,7 @@
     "provider": { "const": "loopback-only-fixture" },
     "provider_chat_requests": { "type": "integer", "minimum": 1, "maximum": 100 },
     "normalized_goose_otlp_events": { "type": "integer", "minimum": 1, "maximum": 20000 },
+    "goose_response_verified": { "const": true },
     "config_install_verified": { "const": true },
     "config_update_verified": { "const": true },
     "goose_config_load_verified": { "const": true },

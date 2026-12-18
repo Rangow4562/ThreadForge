@@ -24,6 +24,7 @@ let installVerified = false;
 let updateVerified = false;
 let configLoadVerified = false;
 let telemetryDeliveryVerified = false;
+let gooseResponseVerified = false;
 let uninstallVerified = false;
 let gooseVersion = 'unknown';
 let otlpEventCount = 0;
@@ -340,13 +341,19 @@ async function main() {
   const gooseRun = await runChild(gooseBin, [
     'run', '--text', 'Reply with the exact marker THREADFORGE_GOOSE_OTEL_SMOKE_OK. Do not use tools.',
     '--provider', 'openai', '--model', 'gpt-4o-mini', '--max-turns', '1', '--no-profile', '--no-session', '--quiet',
-  ], { env: gooseEnvironment, timeoutMs: 90_000 });
+  ], { env: gooseEnvironment, timeoutMs: 90_000, captureStdout: true });
   if (gooseRun.code !== 0 || gooseRun.timedOut) {
     throw Object.assign(new Error('Goose local provider run failed'), {
       safeDetails: `goose_exit=${gooseRun.code}; timed_out=${gooseRun.timedOut}; provider_requests=${providerChatRequests}; stdout_bytes=${gooseRun.stdoutBytes}; stderr_bytes=${gooseRun.stderrBytes}`,
     });
   }
   assert(providerChatRequests >= 1);
+  gooseResponseVerified = gooseRun.stdoutBytes <= 256 * 1024 && gooseRun.stdout.trim() === syntheticReply;
+  if (!gooseResponseVerified) {
+    throw Object.assign(new Error('Goose did not return the deterministic local provider reply'), {
+      safeDetails: `response_verified=${gooseResponseVerified}; stdout_bytes=${gooseRun.stdoutBytes}; provider_requests=${providerChatRequests}`,
+    });
+  }
 
   phase = 'telemetry_wait';
   otlpEventCount = await waitForGooseEvent(`${receiverEndpoint}/healthz`, threadforgeProcess);
@@ -375,6 +382,7 @@ async function main() {
     goose_version: gooseVersion,
     provider: 'loopback-only-fixture',
     provider_chat_requests: providerChatRequests,
+    goose_response_verified: gooseResponseVerified,
     normalized_goose_otlp_events: otlpEventCount,
     config_install_verified: installVerified,
     config_update_verified: updateVerified,

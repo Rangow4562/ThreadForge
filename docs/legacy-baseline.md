@@ -2,6 +2,16 @@
 
 This is a source-level inventory pinned to the local repositories as inspected on **September 25, 2026**. The four working trees were clean at capture. It records documented product surfaces and source/license boundaries; it is not evidence of live-host compatibility, benchmark reproduction, or full feature parity. The detailed acceptance state remains in [the parity ledger](feature-parity.md), and copied/adapted component provenance remains in [THIRD_PARTY.md](../THIRD_PARTY.md).
 
+## Source-backed migration lifecycle rerun — December 10, 2026
+
+On Threadforge PR #25 head `adebe941bc2e90e319d69fc8dddcc2189efd02d3`, the configured migration round-trip passed for the clean pinned Beacon (`c8d56ada361eb7cb4d1eae1fe7b0e2fe69f36558`) and AnyJev (`795a4970b47218b7c0686cd579d691fc2cf8df2f`) checkouts. Beacon reconciled one `.cursor/hooks.json` record (2,907 bytes); AnyJev reconciled 306 files (304 ready, 2 credential-path exclusions), 419 `local_pending_review` records, 24 populated formats, and 27,445,135 bytes. Both products passed format coverage, interruption recovery, backup verification, apply/idempotent reapply, readback, rollback, and unchanged-source checks in temporary state. No persistent store was changed and no cutover was authorized. Same-head read-only inspection of the supplied Mancode and RRSI code checkouts returned zero files, records, and bytes with the empty-set fingerprint; no snapshot or apply was attempted. Their authoritative team/workspace and run-history roots remain unavailable.
+
+## Legacy source unit-suite revalidation — December 10, 2026
+
+The pinned AnyJev checkout's `python -m pytest -q` completed with 88 passed, 3 skipped, and one `PytestDeprecationWarning` in 26.75 seconds. Its optional PyTorch import failed in the shared Windows Conda environment with DLL error `0xc0000138`; `pytest.importorskip("torch")` treated it as a skip. The pinned RRSI checkout's `python -m pytest -q` passed all 8 tests in 0.21 seconds. These are source unit tests, not benchmark executions.
+
+The pinned Mancode checkout's serial Windows run, `node node_modules/vitest/vitest.mjs run --maxWorkers=1` (Node 22.19.0, Vitest 3.2.7), ended after 1,734.67 seconds with 143 test files passed, 37 failed, and 8 skipped; 1,564 tests passed, 79 failed, and 115 skipped. Observed failures include symlink `EPERM`, temporary-directory `EBUSY`/`ENOTEMPTY`, fixed test-timeout expirations, a Windows path-separator expectation mismatch, stale-lock classification differences, and a task-head-fence mismatch. These results describe the pinned upstream Mancode suite on this Windows environment; they are not failures in Threadforge's test suite and do not establish Linux behavior. No legacy checkout was modified; Beacon c8d56ada, AnyJev 795a4970, Mancode 77fb169f, and RRSI be50316e remained clean. Separately, Threadforge PR #25 head `77b79b7ab5fdaab21ff4cb0526496efebe8160e3` passed hosted run `48504998610` with 35 successful jobs, 6 pull-request-policy skips, and zero failures; that does not turn the upstream Mancode run into a pass or establish full parity.
+
 ## Pinned inputs and documented surfaces
 
 | Source | Local revision and license | Main documented product surface | Test and benchmark evidence present in source |

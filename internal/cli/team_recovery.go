@@ -3,6 +3,8 @@ package cli
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -20,10 +22,13 @@ import (
 )
 
 const (
-	localRecoverySchema = "threadforge.local-store-recovery.v1"
-	localRecoveryFile   = "manifest.json"
-	localRecoveryDB     = "store.sqlite"
-	maxRecoveryManifest = 64 << 10
+	localRecoverySchemaV1 = "threadforge.local-store-recovery.v1"
+	localRecoverySchema   = "threadforge.local-store-recovery.v2"
+	localRecoveryFile     = "manifest.json"
+	localRecoveryDB       = "store.sqlite"
+	localRecoveryTrace    = "events.jsonl"
+	maxRecoveryManifest   = 64 << 10
+	maxRecoveryTraceBytes = int64(1 << 30)
 )
 
 var recoveryIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
@@ -47,8 +52,15 @@ type localRecoveryManifest struct {
 	TeamScopesFrozen     *int   `json:"team_scopes_frozen,omitempty"`
 	TeamAuditStatus      string `json:"team_audit_status,omitempty"`
 	ActivationAllowed    bool   `json:"activation_allowed"`
+	TraceIncluded        *bool  `json:"trace_included,omitempty"`
+	TraceFile            string `json:"trace_file,omitempty"`
+	TraceCapturedAt      string `json:"trace_captured_at,omitempty"`
+	TraceSizeBytes       int64  `json:"trace_size_bytes"`
+	TraceSHA256          string `json:"trace_sha256,omitempty"`
 	CurrentStoreSHA256   string `json:"-"`
 	StoreMatchesManifest bool   `json:"-"`
+	CurrentTraceSHA256   string `json:"-"`
+	TraceMatchesManifest bool   `json:"-"`
 }
 
 func runTeamRecovery(args []string, stdout, stderr io.Writer) int {
@@ -76,11 +88,12 @@ func snapshotLocalStore(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	id := fs.String("id", "", "new local snapshot ID (lowercase letters, digits, hyphens)")
 	database := fs.String("db", "", "SQLite path (defaults under the local Threadforge data directory)")
+	includeTraces := fs.Bool("include-traces", false, "explicitly include the private local JSONL trace log")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
 	if !recoveryIDPattern.MatchString(*id) || fs.NArg() != 0 {
-		_, _ = fmt.Fprintln(stderr, "usage: threadforge team recovery snapshot --id <safe-id> [--db <path>]")
+		_, _ = fmt.Fprintln(stderr, "usage: threadforge team recovery snapshot --id <safe-id> [--db <path>] [--include-traces]")
 		return 2
 	}
 	paths, err := appdata.Resolve(*database, "")
@@ -134,7 +147,17 @@ func snapshotLocalStore(args []string, stdout, stderr io.Writer) int {
 	manifest := localRecoveryManifest{SchemaVersion: localRecoverySchema, Kind: "snapshot", ID: *id,
 		CreatedAt: time.Now().UTC().Format(time.RFC3339Nano), StoreFile: localRecoveryDB,
 		StoreUserVersion: info.UserVersion, StoreSizeBytes: info.SizeBytes, StoreSHA256: info.SHA256,
+		TraceIncluded:     boolPointer(*includeTraces),
 		ActivationAllowed: false}
+	if *includeTraces {
+		manifest.TraceCapturedAt = time.Now().UTC().Format(time.RFC3339Nano)
+		manifest.TraceFile = localRecoveryTrace
+		manifest.TraceSizeBytes, manifest.TraceSHA256, err = captureRecoveryTrace(paths.Traces, filepath.Join(stage, localRecoveryTrace))
+		if err != nil {
+			_, _ = fmt.Fprintf(stderr, "capture private trace log: %v\n", err)
+			return 1
+		}
+	}
 	if err := writeRecoveryManifest(filepath.Join(stage, localRecoveryFile), manifest); err != nil {
 		_, _ = fmt.Fprintln(stderr, err)
 		return 1
@@ -246,6 +269,10 @@ func activateLocalStoreRestore(args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintln(stderr, err)
 		return 1
 	}
+	if err := copyRecoveryTraceFromBundle(sourceDirectory, stage, sourceManifest); err != nil {
+		_, _ = fmt.Fprintln(stderr, fmt.Errorf("copy staged recovery trace: %w", err))
+		return 1
+	}
 	databaseStore, err := store.OpenStagedRecovery(target, *activationID)
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, err)
@@ -337,7 +364,10 @@ func activateLocalStoreRestore(args []string, stdout, stderr io.Writer) int {
 		SourceSnapshotSHA256: sourceManifest.SourceSnapshotSHA256, Reason: sourceManifest.Reason,
 		ActivationReason: *reason, ActivatedAt: time.Now().UTC().Format(time.RFC3339Nano), ActivationMethod: method,
 		TeamProjectCount: intPointer(len(projectIDs)), TeamScopesFrozen: intPointer(frozen),
-		TeamAuditStatus: audit.Status, ActivationAllowed: true}
+		TeamAuditStatus: audit.Status, ActivationAllowed: true,
+		TraceIncluded: boolPointer(sourceManifest.TraceIncluded != nil && *sourceManifest.TraceIncluded),
+		TraceFile:     sourceManifest.TraceFile, TraceCapturedAt: sourceManifest.TraceCapturedAt,
+		TraceSizeBytes: sourceManifest.TraceSizeBytes, TraceSHA256: sourceManifest.TraceSHA256}
 	if err := writeRecoveryManifest(filepath.Join(stage, localRecoveryFile), manifest); err != nil {
 		_, _ = fmt.Fprintln(stderr, err)
 		return 1
@@ -418,6 +448,10 @@ func restoreLocalStoreSnapshot(args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintln(stderr, err)
 		return 1
 	}
+	if err := copyRecoveryTraceFromBundle(sourceDirectory, stage, sourceManifest); err != nil {
+		_, _ = fmt.Fprintln(stderr, fmt.Errorf("copy recovery trace: %w", err))
+		return 1
+	}
 	if err := syncRecoveryFile(target); err != nil {
 		_, _ = fmt.Fprintln(stderr, err)
 		return 1
@@ -431,7 +465,10 @@ func restoreLocalStoreSnapshot(args []string, stdout, stderr io.Writer) int {
 		CreatedAt: time.Now().UTC().Format(time.RFC3339Nano), StoreFile: localRecoveryDB,
 		StoreUserVersion: info.UserVersion, StoreSizeBytes: info.SizeBytes, StoreSHA256: info.SHA256,
 		SourceSnapshotID: sourceManifest.ID, SourceSnapshotSHA256: sourceManifest.StoreSHA256,
-		Reason: *reason, ActivationAllowed: false}
+		Reason: *reason, ActivationAllowed: false,
+		TraceIncluded: boolPointer(sourceManifest.TraceIncluded != nil && *sourceManifest.TraceIncluded),
+		TraceFile:     sourceManifest.TraceFile, TraceCapturedAt: sourceManifest.TraceCapturedAt,
+		TraceSizeBytes: sourceManifest.TraceSizeBytes, TraceSHA256: sourceManifest.TraceSHA256}
 	if err := writeRecoveryManifest(filepath.Join(stage, localRecoveryFile), manifest); err != nil {
 		_, _ = fmt.Fprintln(stderr, err)
 		return 1
@@ -554,10 +591,24 @@ func verifyRecoveryDirectory(directory, expectedID, expectedKind string) (localR
 		return manifest, errors.New("local recovery bundle directory is missing or unsafe")
 	}
 	entries, err := os.ReadDir(directory)
-	if err != nil || len(entries) != 2 || entries[0].Name() != localRecoveryFile || entries[1].Name() != localRecoveryDB {
-		return manifest, errors.New("local recovery bundle must contain only manifest.json and store.sqlite")
+	if err != nil || len(entries) < 2 || len(entries) > 3 {
+		return manifest, errors.New("local recovery bundle has an invalid file set")
 	}
-	for _, name := range []string{localRecoveryFile, localRecoveryDB} {
+	present := make(map[string]bool, len(entries))
+	for _, entry := range entries {
+		name := entry.Name()
+		if name != localRecoveryFile && name != localRecoveryDB && name != localRecoveryTrace {
+			return manifest, errors.New("local recovery bundle contains an unsupported file")
+		}
+		present[name] = true
+	}
+	if !present[localRecoveryFile] || !present[localRecoveryDB] {
+		return manifest, errors.New("local recovery bundle must contain manifest.json and store.sqlite")
+	}
+	for _, name := range []string{localRecoveryFile, localRecoveryDB, localRecoveryTrace} {
+		if !present[name] {
+			continue
+		}
 		info, err := os.Lstat(filepath.Join(directory, name))
 		if err != nil || !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
 			return manifest, fmt.Errorf("local recovery bundle file %s is not a regular file", name)
@@ -583,6 +634,10 @@ func verifyRecoveryDirectory(directory, expectedID, expectedKind string) (localR
 	if err := validateLocalRecoveryManifest(manifest, expectedID, expectedKind); err != nil {
 		return manifest, err
 	}
+	traceIncluded := manifest.TraceIncluded != nil && *manifest.TraceIncluded
+	if present[localRecoveryTrace] != traceIncluded {
+		return manifest, errors.New("local recovery trace file presence does not match its manifest")
+	}
 	databasePath := filepath.Join(directory, localRecoveryDB)
 	databaseInfo, err := store.InspectLocalRecoveryDatabase(context.Background(), databasePath)
 	if err != nil {
@@ -595,6 +650,18 @@ func verifyRecoveryDirectory(directory, expectedID, expectedKind string) (localR
 	manifest.CurrentStoreSHA256 = databaseInfo.SHA256
 	if !manifest.StoreMatchesManifest && manifest.Kind != "activated_restore" {
 		return manifest, errors.New("local recovery database digest, size, or schema version does not match its manifest")
+	}
+	manifest.TraceMatchesManifest = true
+	if traceIncluded {
+		traceSize, traceDigest, err := inspectRecoveryTrace(filepath.Join(directory, localRecoveryTrace))
+		if err != nil {
+			return manifest, fmt.Errorf("inspect local recovery trace: %w", err)
+		}
+		manifest.TraceMatchesManifest = traceSize == manifest.TraceSizeBytes && traceDigest == manifest.TraceSHA256
+		manifest.CurrentTraceSHA256 = traceDigest
+		if !manifest.TraceMatchesManifest && manifest.Kind != "activated_restore" {
+			return manifest, errors.New("local recovery trace digest or size does not match its manifest")
+		}
 	}
 	switch manifest.Kind {
 	case "snapshot":
@@ -613,15 +680,119 @@ func verifyRecoveryDirectory(directory, expectedID, expectedKind string) (localR
 	return manifest, nil
 }
 
+func captureRecoveryTrace(source, destination string) (int64, string, error) {
+	info, err := os.Lstat(source)
+	if err != nil || !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
+		return 0, "", errors.New("trace source must be an existing regular file, not a symlink")
+	}
+	if info.Size() < 0 || info.Size() > maxRecoveryTraceBytes {
+		return 0, "", errors.New("trace source exceeds the 1 GiB recovery limit")
+	}
+	sourceFile, err := os.Open(source)
+	if err != nil {
+		return 0, "", err
+	}
+	defer sourceFile.Close()
+	openedInfo, err := sourceFile.Stat()
+	if err != nil || !openedInfo.Mode().IsRegular() || !os.SameFile(info, openedInfo) || openedInfo.Size() != info.Size() {
+		return 0, "", errors.New("trace source changed while opening")
+	}
+
+	var destinationFile *os.File
+	destinationOpen := false
+	if destination != "" {
+		destinationFile, err = os.OpenFile(destination, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if err != nil {
+			return 0, "", err
+		}
+		destinationOpen = true
+		defer func() {
+			if destinationOpen {
+				_ = destinationFile.Close()
+			}
+		}()
+		if err := destinationFile.Chmod(0o600); err != nil && !errors.Is(err, os.ErrPermission) {
+			return 0, "", err
+		}
+	}
+	hasher := sha256.New()
+	writer := io.Writer(hasher)
+	if destinationFile != nil {
+		writer = io.MultiWriter(destinationFile, hasher)
+	}
+	copied, err := io.CopyN(writer, sourceFile, info.Size())
+	if err != nil && !(info.Size() == 0 && errors.Is(err, io.EOF)) {
+		return 0, "", fmt.Errorf("read trace source: %w", err)
+	}
+	if copied != info.Size() {
+		return 0, "", errors.New("trace source was truncated during snapshot")
+	}
+	finalInfo, err := sourceFile.Stat()
+	if err != nil || !os.SameFile(openedInfo, finalInfo) || finalInfo.Size() != info.Size() ||
+		!finalInfo.ModTime().Equal(openedInfo.ModTime()) {
+		return 0, "", errors.New("trace source changed during snapshot; retry with trace intake paused")
+	}
+	if destinationFile != nil {
+		if err := destinationFile.Sync(); err != nil {
+			return 0, "", err
+		}
+		if err := destinationFile.Close(); err != nil {
+			return 0, "", err
+		}
+		destinationOpen = false
+	}
+	return copied, hex.EncodeToString(hasher.Sum(nil)), nil
+}
+
+func inspectRecoveryTrace(path string) (int64, string, error) {
+	return captureRecoveryTrace(path, "")
+}
+
+func copyRecoveryTraceFromBundle(sourceDirectory, destinationDirectory string, manifest localRecoveryManifest) error {
+	if manifest.TraceIncluded == nil || !*manifest.TraceIncluded {
+		return nil
+	}
+	size, digest, err := captureRecoveryTrace(filepath.Join(sourceDirectory, localRecoveryTrace), filepath.Join(destinationDirectory, localRecoveryTrace))
+	if err != nil {
+		return err
+	}
+	if size != manifest.TraceSizeBytes || digest != manifest.TraceSHA256 {
+		_ = os.Remove(filepath.Join(destinationDirectory, localRecoveryTrace))
+		return errors.New("source recovery trace changed since its manifest was verified")
+	}
+	return nil
+}
+
+func boolPointer(value bool) *bool { return &value }
+
 func validateLocalRecoveryManifest(manifest localRecoveryManifest, expectedID, expectedKind string) error {
 	kindMatches := manifest.Kind == expectedKind || expectedKind == "restore" &&
 		(manifest.Kind == "staged_restore" || manifest.Kind == "activated_restore")
-	if manifest.SchemaVersion != localRecoverySchema || !kindMatches || manifest.ID != expectedID ||
+	if (manifest.SchemaVersion != localRecoverySchemaV1 && manifest.SchemaVersion != localRecoverySchema) || !kindMatches || manifest.ID != expectedID ||
 		!recoveryIDPattern.MatchString(manifest.ID) || manifest.StoreFile != localRecoveryDB ||
 		manifest.ActivationAllowed != (manifest.Kind == "activated_restore") ||
 		manifest.StoreUserVersion != store.CurrentSchemaVersion || manifest.StoreSizeBytes < 1 ||
 		manifest.StoreSizeBytes > store.MaxLocalRecoveryDatabaseBytes || !lowercaseSHA256(manifest.StoreSHA256) {
 		return errors.New("local recovery manifest fields are invalid")
+	}
+	if manifest.SchemaVersion == localRecoverySchemaV1 {
+		if manifest.TraceIncluded != nil || manifest.TraceFile != "" || manifest.TraceCapturedAt != "" ||
+			manifest.TraceSizeBytes != 0 || manifest.TraceSHA256 != "" {
+			return errors.New("version 1 recovery manifest contains version 2 trace fields")
+		}
+	} else {
+		if manifest.TraceIncluded == nil {
+			return errors.New("version 2 recovery manifest must declare trace inclusion")
+		}
+		if *manifest.TraceIncluded {
+			if manifest.TraceFile != localRecoveryTrace || manifest.TraceSizeBytes < 0 ||
+				manifest.TraceSizeBytes > maxRecoveryTraceBytes || !lowercaseSHA256(manifest.TraceSHA256) ||
+				parseRecoveryTimestamp(manifest.TraceCapturedAt) != nil {
+				return errors.New("version 2 recovery trace manifest fields are invalid")
+			}
+		} else if manifest.TraceFile != "" || manifest.TraceCapturedAt != "" || manifest.TraceSizeBytes != 0 || manifest.TraceSHA256 != "" {
+			return errors.New("version 2 recovery manifest declares trace exclusion but contains trace metadata")
+		}
 	}
 	if _, err := time.Parse(time.RFC3339Nano, manifest.CreatedAt); err != nil {
 		return errors.New("local recovery manifest timestamp is invalid")
@@ -703,7 +874,8 @@ func recoveryReceipt(manifest localRecoveryManifest, directory string) map[strin
 	}
 	status := "verified"
 	storeMatchesManifest := manifest.StoreMatchesManifest || manifest.Kind != "activated_restore"
-	if !storeMatchesManifest {
+	traceIncluded := manifest.TraceIncluded != nil && *manifest.TraceIncluded
+	if !storeMatchesManifest || traceIncluded && !manifest.TraceMatchesManifest {
 		status = "modified_since_activation"
 	}
 	receipt := map[string]any{
@@ -718,6 +890,19 @@ func recoveryReceipt(manifest localRecoveryManifest, directory string) map[strin
 		"status":                 status,
 		"store_user_version":     manifest.StoreUserVersion,
 		"activation_allowed":     manifest.ActivationAllowed,
+		"trace_included":         traceIncluded,
+	}
+	if traceIncluded {
+		currentTraceDigest := manifest.CurrentTraceSHA256
+		if currentTraceDigest == "" {
+			currentTraceDigest = manifest.TraceSHA256
+		}
+		receipt["trace_file"] = manifest.TraceFile
+		receipt["trace_captured_at"] = manifest.TraceCapturedAt
+		receipt["trace_size_bytes"] = manifest.TraceSizeBytes
+		receipt["trace_sha256"] = manifest.TraceSHA256
+		receipt["current_trace_sha256"] = currentTraceDigest
+		receipt["trace_matches_manifest"] = manifest.TraceMatchesManifest || manifest.Kind != "activated_restore"
 	}
 	if manifest.Kind == "activated_restore" {
 		receipt["activation_reason"] = manifest.ActivationReason

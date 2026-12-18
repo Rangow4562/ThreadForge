@@ -7,7 +7,7 @@
   "required": ["schema_version", "status", "host_cli_version", "install_action", "hook_event", "tool", "tool_calls", "target_tool_available", "denial_feedback_observed", "denied_file_created", "provider", "real_model_invocations"],
   "properties": {
     "schema_version": { "const": "threadforge.codex-cli-plan-gate-smoke.v1" },
-    "status": { "enum": ["verified", "unsupported"] },
+    "status": { "enum": ["verified", "unsupported", "blocked"] },
     "host_cli_version": { "type": "string", "minLength": 1, "maxLength": 128 },
     "install_action": { "enum": ["installed", "updated", "unchanged"] },
     "hook_event": { "const": "PreToolUse" },
@@ -17,6 +17,7 @@
     "denial_feedback_observed": { "type": "boolean" },
     "denied_file_created": { "const": false },
     "unsupported_reason": { "const": "exec-command-not-exposed" },
+    "blocked_reason": { "const": "host-process-launch-rejected-before-hook-result" },
     "provider": { "const": "deterministic-loopback-fixture" },
     "real_model_invocations": { "const": 0 }
   },
@@ -28,7 +29,12 @@
         "target_tool_available": { "const": true },
         "denial_feedback_observed": { "const": true }
       },
-      "not": { "required": ["unsupported_reason"] }
+      "not": {
+        "anyOf": [
+          { "required": ["unsupported_reason"] },
+          { "required": ["blocked_reason"] }
+        ]
+      }
     },
     {
       "required": ["unsupported_reason"],
@@ -37,7 +43,18 @@
         "tool_calls": { "const": 0 },
         "target_tool_available": { "const": false },
         "denial_feedback_observed": { "const": false }
-      }
+      },
+      "not": { "required": ["blocked_reason"] }
+    },
+    {
+      "required": ["blocked_reason"],
+      "properties": {
+        "status": { "const": "blocked" },
+        "tool_calls": { "const": 1 },
+        "target_tool_available": { "const": true },
+        "denial_feedback_observed": { "const": false }
+      },
+      "not": { "required": ["unsupported_reason"] }
     }
   ]
 }

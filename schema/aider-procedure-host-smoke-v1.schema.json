@@ -1,0 +1,62 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://threadforge.dev/schema/aider-procedure-host-smoke-v1.schema.json",
+  "title": "Threadforge Aider managed procedure host smoke receipt v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "status",
+    "aider_version",
+    "threadforge_export_verified",
+    "approval_is_synthetic",
+    "project_config_discovered",
+    "procedure_context_received_by_loopback_fixture",
+    "loopback_model_requests",
+    "fixture_response_received",
+    "blocked_proxy_requests",
+    "real_model_invocations",
+    "source_artifact_unchanged",
+    "execution_authorized",
+    "task_efficacy_verified"
+  ],
+  "properties": {
+    "schema_version": { "const": "threadforge.aider-procedure-host-smoke.v1" },
+    "status": { "enum": ["passed", "failed"] },
+    "aider_version": { "type": "string", "minLength": 1, "maxLength": 100 },
+    "threadforge_export_verified": { "type": "boolean" },
+    "approval_is_synthetic": { "type": "boolean" },
+    "project_config_discovered": { "type": "boolean" },
+    "procedure_context_received_by_loopback_fixture": { "type": "boolean" },
+    "loopback_model_requests": { "type": "integer", "minimum": 0, "maximum": 10 },
+    "fixture_response_received": { "type": "boolean" },
+    "blocked_proxy_requests": { "type": "integer", "minimum": 0, "maximum": 100 },
+    "real_model_invocations": { "const": 0 },
+    "source_artifact_unchanged": { "type": "boolean" },
+    "execution_authorized": { "const": false },
+    "task_efficacy_verified": { "const": false },
+    "failure_code": {
+      "type": "string",
+      "pattern": "^[a-z0-9_]{1,64}$"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": { "status": { "const": "passed" } },
+        "required": ["status"]
+      },
+      "then": {
+        "properties": {
+          "threadforge_export_verified": { "const": true },
+          "approval_is_synthetic": { "const": true },
+          "project_config_discovered": { "const": true },
+          "procedure_context_received_by_loopback_fixture": { "const": true },
+          "loopback_model_requests": { "const": 1 },
+          "fixture_response_received": { "const": true },
+          "source_artifact_unchanged": { "const": true }
+        }
+      }
+    }
+  ]
+}

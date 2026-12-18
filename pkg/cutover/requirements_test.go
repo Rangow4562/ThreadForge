@@ -15,6 +15,94 @@ import (
 var documentedSourceRow = regexp.MustCompile("^\\|\\s*`([^`]+\\.mdx)`\\s*\\|")
 var documentedMancodeTargetRow = regexp.MustCompile("^\\|\\s*`(mancode/[^`]+)`\\s*\\|")
 
+func TestGoCrossBuildMatrixMatchesReleaseTargetsAndRequiredGate(t *testing.T) {
+	type target struct {
+		GOOS   string `yaml:"goos"`
+		GOARCH string `yaml:"goarch"`
+	}
+	type job struct {
+		Strategy struct {
+			Matrix struct {
+				Include []target `yaml:"include"`
+			} `yaml:"matrix"`
+		} `yaml:"strategy"`
+		Permissions map[string]string `yaml:"permissions"`
+		Env         map[string]string `yaml:"env"`
+		Needs       []string          `yaml:"needs"`
+		Steps       []struct {
+			Uses string            `yaml:"uses"`
+			Env  map[string]string `yaml:"env"`
+		} `yaml:"steps"`
+	}
+	var workflow struct {
+		Jobs map[string]job `yaml:"jobs"`
+	}
+	data := readRepositoryDocument(t, filepath.Join("..", "..", ".github", "workflows", "threadforge-tests.yml"))
+	if err := yaml.Unmarshal(data, &workflow); err != nil {
+		t.Fatalf("parse threadforge-tests.yml: %v", err)
+	}
+
+	releaseTargets := workflow.Jobs["release-candidate"].Strategy.Matrix.Include
+	crossBuild := workflow.Jobs["go-cross-build"]
+	if len(releaseTargets) == 0 || len(crossBuild.Strategy.Matrix.Include) == 0 {
+		t.Fatal("release-candidate and go-cross-build target matrices must both be explicit")
+	}
+	targetSet := func(name string, targets []target) map[string]struct{} {
+		t.Helper()
+		result := make(map[string]struct{}, len(targets))
+		for _, item := range targets {
+			key := item.GOOS + "/" + item.GOARCH
+			if item.GOOS == "" || item.GOARCH == "" {
+				t.Errorf("%s contains an incomplete target: %#v", name, item)
+			}
+			if _, exists := result[key]; exists {
+				t.Errorf("%s contains duplicate target %q", name, key)
+			}
+			result[key] = struct{}{}
+		}
+		return result
+	}
+	releaseSet := targetSet("release-candidate", releaseTargets)
+	crossSet := targetSet("go-cross-build", crossBuild.Strategy.Matrix.Include)
+	if len(releaseSet) != len(crossSet) {
+		t.Errorf("cross-build targets %v do not match release targets %v", crossSet, releaseSet)
+	}
+	for key := range releaseSet {
+		if _, ok := crossSet[key]; !ok {
+			t.Errorf("release target %q is missing from the required cross-build matrix", key)
+		}
+	}
+	for key := range crossSet {
+		if _, ok := releaseSet[key]; !ok {
+			t.Errorf("cross-build target %q is not a release target", key)
+		}
+	}
+	if crossBuild.Env["CGO_ENABLED"] != "0" {
+		t.Errorf("cross-build must set CGO_ENABLED=0, got %q", crossBuild.Env["CGO_ENABLED"])
+	}
+	if crossBuild.Permissions["contents"] != "read" || crossBuild.Permissions["id-token"] != "" || crossBuild.Permissions["attestations"] != "" {
+		t.Errorf("cross-build must have read-only source permission and no attestation permissions: %#v", crossBuild.Permissions)
+	}
+	for _, step := range crossBuild.Steps {
+		if strings.Contains(step.Uses, "actions/upload-artifact") || strings.Contains(step.Uses, "actions/attest") {
+			t.Errorf("build-only cross-build must not upload or attest artifacts: %q", step.Uses)
+		}
+	}
+	gate := workflow.Jobs["required-ci"]
+	if !contains(gate.Needs, "go-cross-build") {
+		t.Error("required-ci does not wait for go-cross-build")
+	}
+	gateChecksCrossBuild := false
+	for _, step := range gate.Steps {
+		if step.Env["GO_CROSS_BUILD_RESULT"] == "${{ needs.go-cross-build.result }}" {
+			gateChecksCrossBuild = true
+		}
+	}
+	if !gateChecksCrossBuild {
+		t.Error("required-ci does not inspect go-cross-build result")
+	}
+}
+
 var parityRowRequirements = map[string][]string{
 	"Beacon Elastic forwarding":                   {"beacon.forwarding.elasticsearch"},
 	"Beacon Datadog forwarding":                   {"beacon.forwarding.datadog"},
@@ -114,18 +202,24 @@ func TestFeatureParityRowsMapToCutoverRequirements(t *testing.T) {
 	}
 }
 
-func TestUnifiedAcceptanceDocumentsCurrentEvidenceSchema(t *testing.T) {
+func TestAcceptanceRowsDocumentCurrentEvidenceSchema(t *testing.T) {
 	data := readRepositoryDocument(t, filepath.Join("..", "..", "docs", "feature-parity.md"))
-	for _, line := range strings.Split(string(data), "\n") {
-		if !strings.HasPrefix(strings.TrimSpace(line), "| Unified acceptance |") {
-			continue
+	for _, rowName := range []string{"Migration acceptance", "Unified acceptance"} {
+		found := false
+		for _, line := range strings.Split(string(data), "\n") {
+			if !strings.HasPrefix(strings.TrimSpace(line), "| "+rowName+" |") {
+				continue
+			}
+			if !strings.Contains(line, SchemaVersion) {
+				t.Fatalf("%s row must describe current evidence schema %q: %s", rowName, SchemaVersion, line)
+			}
+			found = true
+			break
 		}
-		if !strings.Contains(line, SchemaVersion) || strings.Contains(line, "cutover evidence v3") {
-			t.Fatalf("Unified acceptance row must describe current evidence schema %q: %s", SchemaVersion, line)
+		if !found {
+			t.Fatalf("%s row was not found in docs/feature-parity.md", rowName)
 		}
-		return
 	}
-	t.Fatal("Unified acceptance row was not found in docs/feature-parity.md")
 }
 
 func TestCutoverApprovalDocumentationUsesCurrentEvidenceSchema(t *testing.T) {
@@ -217,8 +311,8 @@ func TestReleaseCandidateWorkflowCannotPublishPublicReleases(t *testing.T) {
 	sbomActions := 0
 	browserSBOMActions := 0
 	uploadActions := 0
-	var inspect func(*yaml.Node)
-	inspect = func(node *yaml.Node) {
+	var inspect func(*yaml.Node, string)
+	inspect = func(node *yaml.Node, currentJob string) {
 		if node == nil {
 			return
 		}
@@ -226,8 +320,17 @@ func TestReleaseCandidateWorkflowCannotPublishPublicReleases(t *testing.T) {
 			for index := 0; index+1 < len(node.Content); index += 2 {
 				key, value := node.Content[index].Value, node.Content[index+1]
 				switch key {
+				case "jobs":
+					if value.Kind == yaml.MappingNode {
+						for jobIndex := 0; jobIndex+1 < len(value.Content); jobIndex += 2 {
+							inspect(value.Content[jobIndex+1], value.Content[jobIndex].Value)
+						}
+					}
+					continue
 				case "permissions":
-					inspectWorkflowPermissions(t, value)
+					if currentJob != "codeql" {
+						inspectWorkflowPermissions(t, value)
+					}
 				case "uses":
 					action := strings.ToLower(value.Value)
 					if strings.Contains(action, "release") {
@@ -262,15 +365,15 @@ func TestReleaseCandidateWorkflowCannotPublishPublicReleases(t *testing.T) {
 				if strings.Contains(strings.ToLower(value.Value), "${{ secrets.") {
 					t.Error("release-candidate workflow must not consume publisher secrets")
 				}
-				inspect(value)
+				inspect(value, currentJob)
 			}
 			return
 		}
 		for _, child := range node.Content {
-			inspect(child)
+			inspect(child, currentJob)
 		}
 	}
-	inspect(root)
+	inspect(root, "")
 	if sbomActions != 5 {
 		t.Errorf(
 			"expected five non-publishing SBOM action configurations (three existing plus two browser targets), got %d",
@@ -562,11 +665,16 @@ func TestRequiredCIGateIncludesFullPythonOptionalExtrasMatrix(t *testing.T) {
 		t.Fatal("Required CI gate must declare its dependencies")
 	}
 	gateNeedsExtras := false
+	gateNeedsCodeQL := false
 	for _, item := range needs.Content {
 		gateNeedsExtras = gateNeedsExtras || item.Value == "python-all-extras"
+		gateNeedsCodeQL = gateNeedsCodeQL || item.Value == "codeql"
 	}
 	if !gateNeedsExtras {
 		t.Error("Required CI gate must depend on the Python all-extras job")
+	}
+	if !gateNeedsCodeQL {
+		t.Error("Required CI gate must depend on CodeQL security analysis")
 	}
 	gateSteps := workflowYAMLValue(gate, "steps")
 	if gateSteps == nil || gateSteps.Kind != yaml.SequenceNode || len(gateSteps.Content) == 0 {
@@ -576,9 +684,101 @@ func TestRequiredCIGateIncludesFullPythonOptionalExtrasMatrix(t *testing.T) {
 	if !strings.Contains(workflowYAMLScalar(env, "PYTHON_EXTRAS_RESULT"), "needs.python-all-extras.result") {
 		t.Error("Required CI gate must consume the all-extras job result")
 	}
+	if !strings.Contains(workflowYAMLScalar(env, "CODEQL_RESULT"), "needs.codeql.result") {
+		t.Error("Required CI gate must consume the CodeQL result")
+	}
 	run := workflowYAMLScalar(gateSteps.Content[0], "run")
 	if !strings.Contains(run, `"$python_extras_result" != "success"`) {
 		t.Error("Required CI gate must fail when the all-extras job does not succeed")
+	}
+	if !strings.Contains(run, `"$codeql_result" != "success"`) {
+		t.Error("Required CI gate must fail when CodeQL does not succeed")
+	}
+}
+
+func TestCodeQLScansSupportedLanguagesWithLeastPrivilegeAndReleaseGating(t *testing.T) {
+	data := readRepositoryDocument(t, filepath.Join("..", "..", ".github", "workflows", "threadforge-tests.yml"))
+	var document yaml.Node
+	if err := yaml.Unmarshal(data, &document); err != nil {
+		t.Fatalf("parse Threadforge test workflow: %v", err)
+	}
+	jobs := workflowYAMLValue(document.Content[0], "jobs")
+	codeql := workflowYAMLValue(jobs, "codeql")
+	if codeql == nil {
+		t.Fatal("CodeQL security analysis job is missing")
+	}
+	permissions := workflowYAMLValue(codeql, "permissions")
+	if workflowYAMLScalar(permissions, "contents") != "read" ||
+		workflowYAMLScalar(permissions, "actions") != "read" ||
+		workflowYAMLScalar(permissions, "security-events") != "write" {
+		t.Errorf("unexpected CodeQL job permissions: %v", permissions)
+	}
+
+	strategy := workflowYAMLValue(codeql, "strategy")
+	matrix := workflowYAMLValue(strategy, "matrix")
+	include := workflowYAMLValue(matrix, "include")
+	if include == nil || include.Kind != yaml.SequenceNode {
+		t.Fatal("CodeQL language matrix is missing")
+	}
+	languages := make(map[string]string)
+	for _, item := range include.Content {
+		languages[workflowYAMLScalar(item, "language")] = workflowYAMLScalar(item, "build-mode")
+	}
+	wantLanguages := map[string]string{
+		"actions":               "none",
+		"go":                    "autobuild",
+		"javascript-typescript": "none",
+		"python":                "none",
+	}
+	if len(languages) != len(wantLanguages) {
+		t.Errorf("CodeQL language count = %d, want %d", len(languages), len(wantLanguages))
+	}
+	for language, buildMode := range wantLanguages {
+		if languages[language] != buildMode {
+			t.Errorf("CodeQL build mode for %q = %q, want %q", language, languages[language], buildMode)
+		}
+	}
+
+	steps := workflowYAMLValue(codeql, "steps")
+	if steps == nil || steps.Kind != yaml.SequenceNode {
+		t.Fatal("CodeQL job steps are missing")
+	}
+	initFound, analyzeFound := false, false
+	for _, step := range steps.Content {
+		uses := workflowYAMLScalar(step, "uses")
+		if strings.HasPrefix(uses, "github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3") {
+			initFound = true
+			with := workflowYAMLValue(step, "with")
+			if workflowYAMLScalar(with, "languages") != "${{ matrix.language }}" ||
+				workflowYAMLScalar(with, "build-mode") != "${{ matrix.build-mode }}" ||
+				workflowYAMLScalar(with, "queries") != "+security-extended" {
+				t.Error("CodeQL init must analyze the selected language with extended security queries")
+			}
+		}
+		if strings.HasPrefix(uses, "github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3") {
+			analyzeFound = true
+			with := workflowYAMLValue(step, "with")
+			if workflowYAMLScalar(with, "upload") == "" || !strings.Contains(workflowYAMLScalar(with, "upload"), "'never'") {
+				t.Error("CodeQL must avoid SARIF upload from forked pull requests")
+			}
+		}
+	}
+	if !initFound || !analyzeFound {
+		t.Errorf("CodeQL init/analyze actions missing: init=%t analyze=%t", initFound, analyzeFound)
+	}
+
+	for _, jobName := range []string{"python-license-evidence", "release-candidate", "browser-extension-candidate", "engineering-runtime-sbom"} {
+		job := workflowYAMLValue(jobs, jobName)
+		needs := workflowYAMLValue(job, "needs")
+		found := false
+		if needs != nil && needs.Kind == yaml.SequenceNode {
+			for _, need := range needs.Content {
+				found = found || need.Value == "codeql"
+			}
+		}
+		if !found {
+			t.Errorf("release/evidence job %q must wait for CodeQL", jobName)
+		}
 	}
 }
 
@@ -708,8 +908,7 @@ func TestPublishedReleaseVerificationWorkflowIsReadOnly(t *testing.T) {
 	}
 	usesCount := 0
 	verifyCommandFound := false
-	candidateLookupFound := false
-	candidateDownloadFound := false
+	candidateResolverFound := false
 	verifierUsesCandidateBundle := false
 	var inspect func(*yaml.Node)
 	inspect = func(node *yaml.Node) {
@@ -733,20 +932,13 @@ func TestPublishedReleaseVerificationWorkflowIsReadOnly(t *testing.T) {
 					}
 				case "run":
 					script := strings.ToLower(value.Value)
-					if strings.Contains(script, "gh run list") &&
-						strings.Contains(script, "--workflow threadforge-tests.yml") &&
-						strings.Contains(script, "--commit \"$source_commit\"") &&
-						strings.Contains(script, "--event push") &&
-						strings.Contains(script, ".event == \"push\"") &&
-						strings.Contains(script, ".status == \"completed\"") &&
-						strings.Contains(script, ".conclusion == \"success\"") &&
-						strings.Contains(script, ".headbranch == $tag") &&
-						strings.Contains(script, ".headsha == $sha") {
-						candidateLookupFound = true
-					}
-					if strings.Contains(script, "gh run download \"$candidate_run_id\"") &&
-						strings.Contains(script, "threadforge-release-candidate-$release_version") {
-						candidateDownloadFound = true
+					if strings.Contains(script, "scripts/resolve_published_release_candidate.py") &&
+						strings.Contains(script, "--repo \"$github_repository\"") &&
+						strings.Contains(script, "--tag \"$release_tag\"") &&
+						strings.Contains(script, "--version \"$release_version\"") &&
+						strings.Contains(script, "--source-commit \"$source_commit\"") &&
+						strings.Contains(script, "--output-root \"$runner_temp\"") {
+						candidateResolverFound = true
 					}
 					if strings.Contains(script, "scripts/verify_published_release.py") {
 						verifyCommandFound = true
@@ -774,11 +966,36 @@ func TestPublishedReleaseVerificationWorkflowIsReadOnly(t *testing.T) {
 		}
 	}
 	inspect(root)
+	resolverData := readRepositoryDocument(t, filepath.Join("..", "..", "scripts", "resolve_published_release_candidate.py"))
+	resolver := strings.Join(strings.Fields(strings.ToLower(string(resolverData))), " ")
+	for _, required := range []string{
+		`item.get("headbranch") != tag`,
+		`item.get("headsha") != source_commit`,
+		`item.get("event") != "push"`,
+		`item.get("status") != "completed"`,
+		`item.get("conclusion") != "success"`,
+		`gh, "run", "download",`,
+		`"release", "download", tag`,
+		`"source": "actions-artifact"`,
+		`"source": "published-release-assets"`,
+	} {
+		if !strings.Contains(resolver, required) {
+			t.Errorf("candidate resolver must preserve exact tag-run, artifact, and published-asset binding %q", required)
+		}
+	}
+	for _, forbidden := range []string{
+		`"release", "create"`, `"release", "upload"`, `"release", "edit"`, `"release", "delete"`,
+		`"--method", "post"`, `"--method", "patch"`, `"--method", "put"`, `"--method", "delete"`,
+	} {
+		if strings.Contains(resolver, forbidden) {
+			t.Errorf("candidate resolver must not mutate GitHub state (found %q)", forbidden)
+		}
+	}
 	if usesCount != 2 {
 		t.Errorf("expected only checkout and Python setup actions, got %d actions", usesCount)
 	}
-	if !candidateLookupFound || !candidateDownloadFound || !verifierUsesCandidateBundle || !verifyCommandFound {
-		t.Error("workflow must select the exact successful tag candidate run, download its complete bundle, and verify it against the published assets")
+	if !candidateResolverFound || !verifierUsesCandidateBundle || !verifyCommandFound {
+		t.Error("workflow must resolve a tag-bound candidate bundle, pass it to the provenance verifier, and compare published assets")
 	}
 }
 

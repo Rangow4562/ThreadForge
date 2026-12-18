@@ -1,5 +1,13 @@
 # Installed skill, Qoder command, Command Code, and MCP dispatch smoke
 
+## Copilot MCP mutation plan-gate refresh — December 9, 2026 (smoke v50)
+
+`npm.cmd run test:installed-skills` passed on the Windows development host with zero real-model invocations. The Copilot CLI `1.0.64` plan-gate v3 fixture listed an isolated project MCP server, explicitly exposed its synthetic `write_record` tool, observed the project `preToolUse` denial in the host result, and confirmed the server never created its sentinel. The same run observed denials for direct `create`, `edit`, and one shell operation. `apply_patch` and `str_replace_editor` were not exposed, so overall plan-gate status remains `partial`. This is one pinned CLI/configuration path with a deterministic local provider; it does not prove broad MCP compatibility, timeout enforcement, real-model adherence, task efficacy, or complete harness parity.
+
+## Codex plan-gate refresh — December 9, 2026 (smoke v51)
+
+`npm.cmd run test:installed-skills` passed on the Windows development host using Codex CLI `0.174.0` and zero real-model invocations. The v2 plan-gate result records one `Bash` PreToolUse callback, Threadforge `deny`, host denial feedback, and no sentinel write. To isolate the hook from Codex's non-interactive approval broker, the smoke creates a temporary `CODEX_HOME/rules/default.rules` prefix rule for the single deterministic PowerShell probe; this is deleted with the disposable home and does not change user policy. The rule and fixture do not verify Codex's default command-approval behavior, other tools, ordinary trust discovery, real-model behavior, or task efficacy.
+
 ## Current installed-host rerun — November 25, 2026 (smoke v49)
 
 `npm.cmd run test:installed-skills` passed on the Windows development host after PR #16 merged. The hermetic smoke used isolated host homes, blocked package-manager launches, deterministic loopback provider fixtures, and reported `real_model_invocations=0`. The OpenCode-to-Antigravity procedure path captured two sanitized OpenCode lifecycle events, passed them through the production trace-backed proposal path, and retrieved the synthetic approved fixture through Antigravity project MCP. Copilot CLI's plan-gate subcheck remains `partial` because `apply_patch` and `str_replace_editor` were not exposed by the selected host run. This is selected-version integration evidence only: the procedure content/review is synthetic, it does not prove live-model adherence or task efficacy, and it does not close full harness parity or cutover acceptance.

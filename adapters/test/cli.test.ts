@@ -49,6 +49,41 @@ test('adapter CLI installs, updates, and removes Claude hooks', async () => {
   }
 });
 
+test('adapter CLI configures and removes the integrated project-memory bootstrap', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'threadforge-project-memory-cli-'));
+  try {
+    const result = await invoke([
+      'bootstrap', 'memory', 'install', '--project-root', root, '--hosts', 'qoder',
+      '--command', 'threadforge-adapter', '--arg', 'mcp', '--arg', 'serve',
+      '--arg', '--project-root', '--arg', root,
+    ]);
+    assert.equal(result.code, 0, result.stderr);
+    const installed = JSON.parse(result.stdout) as {
+      schema_version: string;
+      status: string;
+      hosts: Array<{ host: string; instruction_result: string; mcp_result: string }>;
+      execution_authorized: boolean;
+    };
+    assert.equal(installed.schema_version, 'threadforge.project-memory-bootstrap-result.v1');
+    assert.equal(installed.status, 'complete');
+    assert.equal(installed.hosts[0]?.host, 'qoder');
+    assert.equal(installed.hosts[0]?.instruction_result, 'installed');
+    assert.equal(installed.hosts[0]?.mcp_result, 'installed');
+    assert.equal(installed.execution_authorized, false);
+
+    const removed = await invoke(['bootstrap', 'memory', 'uninstall', '--project-root', root, '--hosts', 'qoder']);
+    assert.equal(removed.code, 0, removed.stderr);
+    assert.equal(JSON.parse(removed.stdout).status, 'complete');
+    assert.equal(await readFile(path.join(root, 'AGENTS.md'), 'utf8').catch(() => ''), '');
+    const afterRemove = JSON.parse(await readFile(path.join(root, '.mcp.json'), 'utf8')) as {
+      mcpServers?: Record<string, unknown>;
+    };
+    assert.equal(afterRemove.mcpServers?.threadforge, undefined);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test('adapter CLI manages Claude approved-memory injection without disturbing other hook owners', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'threadforge-claude-memory-cli-'));
   try {
@@ -1071,7 +1106,7 @@ test('adapter CLI installs only the explicit Codex deny-only task-plan gate with
     let config = JSON.parse(await readFile(configPath, 'utf8'));
     assert.deepEqual(config.hooks.PreToolUse[0], { matcher: 'Bash', hooks: [{ type: 'command', command: 'echo user-hook' }] });
     assert.deepEqual(config.hooks.PreToolUse[1], {
-      matcher: '^(apply_patch|exec_command)$', hooks: [{ type: 'command', command, timeout: 5 }],
+      matcher: '^(apply_patch|Bash|exec_command)$', hooks: [{ type: 'command', command, timeout: 5 }],
     });
     assert.equal(config.hooks.UserPromptSubmit[0].hooks[0].command, 'echo user-prompt');
     assert.equal(config.features.hooks, false);
@@ -2141,6 +2176,47 @@ test('adapter CLI installs OpenHands MCP globally without project binding or aut
     const projectScoped = await invoke(['openhands', 'mcp', 'install', '--project-root', root, '--command', command]);
     assert.notEqual(projectScoped.code, 0);
     assert.match(projectScoped.stderr, /unsupported adapter option/);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('adapter CLI exports a digest-checked approved OpenHands Agent Plugin package', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'threadforge-openhands-agent-plugin-cli-'));
+  const skillFile = path.join(root, '.threadforge', 'skills', 'approved-procedure', 'rev-000002', 'SKILL.md');
+  const content = [
+    '---',
+    'name: "threadforge-approved-procedure-a1b2c3d4-r2"',
+    'description: "Approved Threadforge procedure: review the change."',
+    '---',
+    '',
+    '# Threadforge procedure',
+    '',
+    '> Source procedure: approved-procedure revision 2',
+    '',
+    '> This portable procedure is approved guidance, not authorization to execute actions.',
+    '',
+    'Evidence digests, trace references, validation datasets, reviewer identity, and approval rationale are intentionally omitted from this portable projection.',
+    '',
+    '## Procedure',
+    '',
+    '> Inspect current files before relying on this procedure.',
+    '',
+  ].join('\n');
+  try {
+    await mkdir(path.dirname(skillFile), { recursive: true });
+    await writeFile(skillFile, content, 'utf8');
+    const sha256 = createHash('sha256').update(content).digest('hex');
+    const result = await invoke(['openhands', 'plugin', 'export', '--project-root', root, '--skill-file', skillFile, '--sha256', sha256]);
+    assert.equal(result.code, 0, result.stderr);
+    const receipt = JSON.parse(result.stdout);
+    assert.equal(receipt.schema_version, 'threadforge.openhands-agent-plugin-export.v1');
+    assert.equal(receipt.action, 'created');
+    assert.equal(receipt.procedure_revision, 2);
+    assert.equal(receipt.skill_sha256, sha256);
+    const pluginRoot = path.join(root, receipt.plugin_path);
+    const manifest = JSON.parse(await readFile(path.join(pluginRoot, 'plugin.json'), 'utf8'));
+    assert.equal(manifest.name, receipt.plugin_name);
+    assert.equal(manifest.version, '1.2.0');
+    assert.equal(await readFile(path.join(pluginRoot, 'skills', 'threadforge-approved-procedure-a1b2c3d4-r2', 'SKILL.md'), 'utf8'), content);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 

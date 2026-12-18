@@ -34,6 +34,19 @@ npm.cmd run adapter -- openhands skills uninstall --project-root <absolute-path>
 
 This route uses the shared `.agents/skills/` ownership contract. It accepts only an approved, privacy-reviewed Threadforge export with a matching SHA-256, refuses collisions or modified content, and preserves neighboring skills. It does not modify `.openhands/mcp.json`, hooks, trust, or credentials. The skill remains advisory guidance, not execution authorization. OpenHands may load it from the project path, but live discovery and actual task retrieval have not been verified here. See OpenHands' [Agent Skills documentation](https://docs.openhands.dev/openhands/usage/skills).
 
+## Portable Agent Plugins package
+
+For OpenHands-compatible clients that load the Agent Plugins format, package one already-approved procedure export without installing it into host configuration:
+
+```powershell
+`npm.cmd --prefix adapters run adapter -- openhands plugin export `
+  --project-root <absolute-project-path> `
+  --skill-file .threadforge/skills/<procedure-id>/rev-NNNNNN/SKILL.md `
+  --sha256 <export-digest>
+```
+
+The command writes a no-overwrite, revisioned package under `.threadforge/plugins/`. It contains only `plugin.json` and the exact digest-verified `SKILL.md` under `skills/<name>/`; it does not package hooks, commands, MCP servers, agents, environment variables, or permissions. Repeating an identical export returns `unchanged`; conflicting files are never overwritten. A new procedure revision produces a separate package version. The package is a portable file artifact, not an installation or proof that a selected OpenHands client loaded or used the skill. Review the package before committing or distributing it, then load it through the selected client's documented plugin mechanism. The manifest targets Agent Plugins schema 1.0.0; OpenHands' documented support begins with SDK 1.49.2. See the [Agent Plugins format](https://agent-plugins.org/specification/1.0.0) and [OpenHands plugin documentation](https://docs.openhands.dev/overview/agent-plugins).
+
 ## User-global MCP server
 
 OpenHands CLI reads MCP servers from the user-level `~/.openhands/mcp.json`; its documented CLI does not provide project-specific MCP configuration. Threadforge therefore exposes a separate, explicit user-global registration. It starts the local MCP server without `--project-root`, so it reaches the local Threadforge store rather than version-controlled project memory.

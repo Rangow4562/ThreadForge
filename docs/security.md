@@ -1,5 +1,9 @@
 # Local threat-rule scan
 
+## Go dependency advisory refresh (December 18, 2026)
+
+The exact PR #39 dependency tree uses Go 1.27.5 and `golang.org/x/net` 0.65.0. The prior source tree's `govulncheck` result reported GO-2026-7052 in `golang.org/x/net` 0.62.0 and the Go 1.27.4 standard library. `python scripts/run_govulncheck.py` on PR #39 reports no known vulnerabilities after the dependency update. This is dependency-scanner evidence for this branch only, not a complete security review, vulnerability-free guarantee, or release/cutover approval.
+
 ## GitHub dependency and repository automation
 
 Read-only GitHub API audit on **November 14, 2026** confirmed vulnerability alerts, secret scanning, and push protection are enabled. Automated Dependabot security fixes were initially disabled; they were enabled through the repository settings API and read back as `enabled=true, paused=false`. The tracked `.github/dependabot.yml` configures weekly version-update checks for GitHub Actions, Go modules, three npm project directories, the Engineering Docker image, and the Python uv lock. Non-major updates are grouped; major updates remain separate pull requests. Repository auto-merge is disabled. Secret-scanning generic-pattern detection and validity checks are also disabled.

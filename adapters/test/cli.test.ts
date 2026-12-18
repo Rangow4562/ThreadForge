@@ -2455,7 +2455,8 @@ test('Goose OTLP CLI requires content-capture consent and manages only its rever
     await assert.rejects(lstat(configPath));
 
     let result = await invoke([
-      'goose', 'otel', 'install', '--config-path', configPath, '--allow-content-capture',
+      'goose', 'otel', 'install', '--config-path', configPath, '--endpoint', 'http://localhost:4319',
+      '--allow-content-capture',
     ]);
     assert.equal(result.code, 0, result.stderr);
     const installed = JSON.parse(result.stdout) as { result: string; content_capture_possible: boolean; consent_confirmed: boolean };
@@ -2466,14 +2467,18 @@ test('Goose OTLP CLI requires content-capture consent and manages only its rever
     assert.equal(result.stdout.includes('127.0.0.1:4318'), false);
 
     result = await invoke([
-      'goose', 'otel', 'update', '--config-path', configPath, '--endpoint', 'http://localhost:4319',
+      'goose', 'otel', 'update', '--config-path', configPath,
       '--timeout-ms', '18000', '--allow-content-capture',
     ]);
     assert.equal(result.code, 0, result.stderr);
     assert.equal(JSON.parse(result.stdout).result, 'updated');
-    const updatedConfig = await readFile(configPath, 'utf8');
-    assert.match(updatedConfig, /otel_exporter_otlp_endpoint: "http:\/\/localhost:4319"/);
-    assert.match(updatedConfig, /otel_exporter_otlp_timeout: 18000/);
+    const updatedStatusResult = await invoke([
+      'goose', 'otel', 'status', '--config-path', configPath, '--log-path', path.join(root, 'missing-events.jsonl'), '--json',
+    ], { OTEL_EXPORTER_OTLP_ENDPOINT: '', OTEL_SDK_DISABLED: '', OTEL_EXPORTER_OTLP_PROTOCOL: '' });
+    assert.equal(updatedStatusResult.code, 0, updatedStatusResult.stderr);
+    const updatedStatus = JSON.parse(updatedStatusResult.stdout) as { configured_endpoint: string; timeout_ms: number };
+    assert.equal(updatedStatus.configured_endpoint, 'loopback_http');
+    assert.equal(updatedStatus.timeout_ms, 18000);
 
     result = await invoke(['goose', 'otel', 'uninstall', '--config-path', configPath]);
     assert.equal(result.code, 0, result.stderr);

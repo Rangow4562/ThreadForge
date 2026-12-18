@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { constants } from 'node:fs';
+import { constants, type Stats } from 'node:fs';
 import { lstat, mkdir, open, rename, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { isMap, isScalar, parseDocument } from 'yaml';
@@ -346,12 +346,16 @@ async function readSnapshot(filePath: string): Promise<Snapshot> {
   if (!before) return { exists: false, mode: 0o600 };
   if (before.isSymbolicLink() || !before.isFile()) throw new Error('Goose config must be a regular file, not a symbolic link');
   if (before.size > maxGooseConfigBytes) throw new Error('Goose config exceeds the 2 MiB local limit');
-  const handle = await open(filePath, 'r').catch(() => { throw new Error('unable to read Goose config'); });
+  const handle = await open(
+    filePath,
+    constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0),
+  ).catch(() => { throw new Error('unable to read Goose config'); });
   try {
     const opened = await handle.stat();
     if (!opened.isFile() || opened.isSymbolicLink() || opened.size > maxGooseConfigBytes) {
       throw new Error('Goose config changed or exceeds the 2 MiB local limit');
     }
+    if (!sameFileIdentity(before, opened)) throw new Error('Goose config changed before it was read');
     const bytes = Buffer.alloc(opened.size);
     let offset = 0;
     while (offset < bytes.length) {
@@ -360,15 +364,21 @@ async function readSnapshot(filePath: string): Promise<Snapshot> {
       offset += read.bytesRead;
     }
     if (offset !== opened.size) throw new Error('Goose config changed while it was being read');
-    const after = await lstat(filePath).catch(() => null);
-    if (!after?.isFile() || after.isSymbolicLink() || after.size !== before.size || after.mtimeMs !== before.mtimeMs ||
-        after.dev !== before.dev || after.ino !== before.ino) {
+    const openedAfterRead = await handle.stat();
+    const pathAfterRead = await lstat(filePath).catch(() => null);
+    if (!sameFileIdentity(opened, openedAfterRead) || !pathAfterRead?.isFile() || pathAfterRead.isSymbolicLink() ||
+        !sameFileIdentity(opened, pathAfterRead)) {
       throw new Error('Goose config changed while it was being read');
     }
-    return { exists: true, bytes, mode: before.mode & 0o777 };
+    return { exists: true, bytes, mode: opened.mode & 0o777 };
   } finally {
     await handle.close().catch(() => {});
   }
+}
+
+function sameFileIdentity(left: Stats, right: Stats): boolean {
+  return left.dev === right.dev && left.ino === right.ino && left.mode === right.mode &&
+    left.size === right.size && left.mtimeMs === right.mtimeMs && left.ctimeMs === right.ctimeMs;
 }
 
 async function withConfigLock<T>(filePath: string, action: () => Promise<T>): Promise<T> {

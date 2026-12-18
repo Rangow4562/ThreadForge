@@ -342,20 +342,25 @@ async function ensureParentDirectory(filePath: string): Promise<void> {
 }
 
 async function readSnapshot(filePath: string): Promise<Snapshot> {
-  const before = await lstat(filePath).catch((error: unknown) => isCode(error, 'ENOENT') ? null : Promise.reject(error));
-  if (!before) return { exists: false, mode: 0o600 };
-  if (before.isSymbolicLink() || !before.isFile()) throw new Error('Goose config must be a regular file, not a symbolic link');
-  if (before.size > maxGooseConfigBytes) throw new Error('Goose config exceeds the 2 MiB local limit');
-  const handle = await open(
-    filePath,
-    constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0),
-  ).catch(() => { throw new Error('unable to read Goose config'); });
+  let handle;
+  try {
+    handle = await open(
+      filePath,
+      constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0),
+    );
+  } catch (error) {
+    if (isCode(error, 'ENOENT')) return { exists: false, mode: 0o600 };
+    throw new Error('unable to read Goose config');
+  }
   try {
     const opened = await handle.stat();
     if (!opened.isFile() || opened.isSymbolicLink() || opened.size > maxGooseConfigBytes) {
       throw new Error('Goose config changed or exceeds the 2 MiB local limit');
     }
-    if (!sameFileIdentity(before, opened)) throw new Error('Goose config changed before it was read');
+    const pathBeforeRead = await lstat(filePath).catch(() => null);
+    if (!pathBeforeRead?.isFile() || pathBeforeRead.isSymbolicLink() || !sameFileIdentity(opened, pathBeforeRead)) {
+      throw new Error('Goose config changed before it was read');
+    }
     const bytes = Buffer.alloc(opened.size);
     let offset = 0;
     while (offset < bytes.length) {

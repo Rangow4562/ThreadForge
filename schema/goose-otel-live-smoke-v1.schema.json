@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://threadforge.dev/schema/goose-otel-live-smoke-v1.schema.json",
+  "title": "Threadforge installed Goose OTLP live-smoke result v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version", "goose_version", "provider", "provider_chat_requests",
+    "normalized_goose_otlp_events", "goose_response_verified", "config_install_verified", "config_update_verified",
+    "goose_config_load_verified", "telemetry_delivery_verified", "config_uninstall_verified",
+    "real_model_invocations", "prompt_or_trace_content_in_report", "execution_authorized",
+    "cutover_evidence_eligible", "temporary_workspace_removed"
+  ],
+  "properties": {
+    "schema_version": { "const": "threadforge.goose-otel-live-smoke.v1" },
+    "goose_version": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?:[-+][A-Za-z0-9.-]+)?$" },
+    "provider": { "const": "loopback-only-fixture" },
+    "provider_chat_requests": { "type": "integer", "minimum": 1, "maximum": 100 },
+    "normalized_goose_otlp_events": { "type": "integer", "minimum": 1, "maximum": 20000 },
+    "goose_response_verified": { "const": true },
+    "config_install_verified": { "const": true },
+    "config_update_verified": { "const": true },
+    "goose_config_load_verified": { "const": true },
+    "telemetry_delivery_verified": { "const": true },
+    "config_uninstall_verified": { "const": true },
+    "real_model_invocations": { "const": 0 },
+    "prompt_or_trace_content_in_report": { "const": false },
+    "execution_authorized": { "const": false },
+    "cutover_evidence_eligible": { "const": false },
+    "temporary_workspace_removed": { "const": true }
+  }
+}

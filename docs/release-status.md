@@ -1,6 +1,18 @@
 # Public release status
 
-## Current production-readiness recheck — December 11, 2026
+## Current production-readiness recheck — December 18, 2026
+
+The current default branch is `main` at `d365e037cca70647b174abc53c296fa4ab721647`. The latest published stable release is still `v0.5.0` (published November 5, 2026); a fresh GitHub release API read lists only four platform archives and `checksums.txt` (five assets). The existing release-verification record says this asset set does not satisfy the pinned 18-payload release contract. No corrective release or asset mutation was performed.
+
+The source-manifest inventory regenerated against the current main-equivalent source tree reports 866 components across 10 manifests, 478 missing collected license declarations (77 Go and 401 Python), zero unresolved versions, and `release_clearance=false`. Missing declarations are not license findings or legal clearance. The GitHub Dependabot-alert API returned zero open alerts; that result does not resolve license, privacy, or release review.
+
+Exact-head hosted CI now passes for the current review branches: PR #32 `eaad910322b0a2058a1e80e81387eaddebe76a99`, run `50284077673` attempt 2; PR #39 `64af4d7e0387d555a84a5a6e1ff68753579c9d9d`, run `50286198197` attempt 2; PR #40 `37172cfeb31362b0afc6769cdaeb1bbb634b4d7b`, run `50282016320` attempt 2; and PR #43 `cff22295112c936f8785f6a300abd8080419dab3`, run `50265802271` attempt 4. Each exact-head run completed successfully and its `Required CI gate` passed. Pull-request policy skipped release-candidate, artifact/license-evidence, and image-evidence jobs; these runs produced no candidate release or human legal clearance. All four PRs remain open with `REVIEW_REQUIRED`, no submitted reviews, and no review requests. Main has not been changed by these PRs.
+
+Read-only `threadforge migrate inspect` on December 18 returned zero files, records, and source bytes for both supplied checkout roots `D:\Personal\Memory\mancode` and `D:\Personal\Memory\rrsi`, with the empty-set SHA-256 `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`. No snapshot or apply was run; these code checkout paths do not provide authoritative Mancode workspace/team records or operator-selected RRSI run history.
+
+Threadforge remains **not production/cutover ready**. Required work still includes complete documented product/host parity; authoritative populated-source migrations with reconciliation, interruption recovery, and rollback evidence; independently run and trusted held-out benchmarks showing repeated-failure reduction beyond the noise floor without success regression and with measured cost; a decision on procedure-only versus cross-clone task-state sharing; independent security, privacy, license, and product-name approvals; correction and verification of the public release assets; and signed release/cutover approvals. Protected main also requires an approving review from a reviewer with write access. Do not bypass branch protection, publish a release, or retire any legacy system before all gates pass.
+
+## Historical production-readiness recheck — December 11, 2026 (superseded)
 
 PR #25's last cited verified baseline is commit `17a22272fd3bcf363edf1d16f37c7b027d0c27d2` on `codex/procedure-graph-mcp-hardening-20261127`. Exact-head hosted run `48751757350` completed successfully: 35 jobs succeeded, six release/evidence jobs were skipped under pull-request policy, and zero jobs failed. This baseline is documentation-only atop the Go remediation at `cb78ee2fda33856a9319acd8e28bb2a72e671918`; the Windows `pwsh -NoProfile -File .\test.ps1` gate passed 34/34 locally on that code tree. PR #25 subsequently adds the candidate-retention and published-asset fallback changes described below; run `48751757350` does not validate that follow-up. These checks do not establish a release candidate or production authorization.
 

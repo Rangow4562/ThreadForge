@@ -1,6 +1,18 @@
 # Public release status
 
-## Historical release and cutover snapshot — December 4, 2026 (superseded by the December 11 snapshot below)
+## Current production-readiness recheck — December 18, 2026
+
+The default branch is `d365e037cca70647b174abc53c296fa4ab721647`. PR #21 is at `1bdbda4bb412c7f9f635fcf5fe143efa69db68a7`; exact-head run `50048841545` attempt 5 completed with 39 successful jobs, six pull-request-policy skips, zero failures/cancellations, and a passing `Required CI gate`. Its Ubuntu/Python 3.11 suite passed `Build Engineering image and verify archive-derived config digest`. PR #21 remains `OPEN` / `BLOCKED` / `REVIEW_REQUIRED`; no qualifying approval is recorded.
+
+A non-publishing `workflow_dispatch` rehearsal with `release_version=0.5.1` ran on exact `main` SHA `d365e037cca70647b174abc53c296fa4ab721647` as run `50231306841` attempt 1. It completed with 56 successful jobs, two skipped jobs, and one failed job. `Required CI gate` passed, as did all four CLI archive build/attestation jobs, the browser-extension candidate, and all twelve Python license-evidence profiles. Candidate-bundle assembly and the full human license-review index were skipped because `Build, inventory, and attest Engineering runtime image` failed: after building/exporting the image, `containers/engineering/build.ps1` could not obtain the immutable image config digest required by the receipt. This reproduces the exact failure PR #21's archive-derived digest fix addresses. No candidate bundle was produced or verified, and no tag, release, or public asset was changed.
+
+The twelve Python evidence archives were separately verified with SLSA provenance bound to `refs/heads/main`, the exact source SHA above, and `.github/workflows/threadforge-tests.yml`; each also passed the repository's per-profile `_validate_python_evidence` checks. All report 279 locked packages, zero unlocked distributions, `license_review_status=unreviewed`, and `release_clearance=false`. Missing license-file / missing declared-metadata counts are: Darwin Python 3.11–3.14, 6/2 per profile; Linux Python 3.11, 14/6 and Python 3.12–3.14, 7/3 per profile; Windows Python 3.11–3.14, 7/2 per profile. No malformed metadata was reported. These partial profile artifacts are not the complete release bundle or a legal decision.
+
+Read-only migration inspection of the four supplied roots found one eligible Beacon preview record (one file, 2,907 bytes) and 419 AnyJev preview records across 304 ready files (306 scanned, two credential-path files excluded, 27,445,135 bytes). Mancode and RRSI each had zero eligible files, records, or bytes and the empty-set SHA-256. `migrate sources --root` found only the `project` root for each, with `source_set_report_created=false`. No snapshot or apply was run; authoritative Mancode workspace/team and RRSI run-history roots are still needed.
+
+The public `v0.5.0` release remains published with five assets (four archives and `checksums.txt`). Read-only post-publication verification run `49552368368` failed closed because the assets do not match the pinned 18-payload historical inventory. No public assets were modified. Full documented product/host parity, authoritative populated-source migrations and rollback, independent held-out efficacy/cost/no-regression evidence, human license/privacy/security/product-name approvals, correction and verification of the published release, and signed cutover authorization remain open. Do not publish or retire legacy products until every acceptance gate passes.
+
+## Historical release and cutover snapshot — December 4, 2026 (superseded by the December 18 snapshot above)
 
 ### Engineering runtime follow-up
 
@@ -19,7 +31,7 @@ The installed-host smoke v49 reran on December 4 from PR #21 commit `a843d34b861
 The live GitHub rules still require pull requests, one approving review, and the strict `Required CI gate`. Dependabot, secret scanning, and push protection are enabled; non-provider secret-pattern detection and secret validity checks are disabled and still need repository-owner review. Threadforge remains **not production/cutover ready**: authoritative populated-source migration, independent held-out efficacy/cost/no-regression evidence, legal/name/license/privacy/security approvals, a corrected release, rollback rehearsal, and signed cutover approvals remain open.
 
 ## Historical main and cutover snapshot — November 29, 2026 (superseded by the December 4 snapshot above)
-## Current production-readiness recheck — December 11, 2026
+## Historical production-readiness snapshot — December 11, 2026 (superseded by the December 18 snapshot above)
 
 PR #25's last cited verified baseline is commit `17a22272fd3bcf363edf1d16f37c7b027d0c27d2` on `codex/procedure-graph-mcp-hardening-20261127`. Exact-head hosted run `48751757350` completed successfully: 35 jobs succeeded, six release/evidence jobs were skipped under pull-request policy, and zero jobs failed. This baseline is documentation-only atop the Go remediation at `cb78ee2fda33856a9319acd8e28bb2a72e671918`; the Windows `pwsh -NoProfile -File .\test.ps1` gate passed 34/34 locally on that code tree. PR #25 subsequently adds the candidate-retention and published-asset fallback changes described below; run `48751757350` does not validate that follow-up. These checks do not establish a release candidate or production authorization.
 

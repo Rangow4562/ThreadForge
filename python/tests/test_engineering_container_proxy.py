@@ -142,6 +142,7 @@ def test_agent_child_gets_only_loopback_endpoints_and_no_docker_stdio_or_provide
             "PATH": "/safe/bin",
             "PYTHONPATH": "/opt/threadforge/archipelago",
             "RRSI_HARNESS_MODULE": "harness_eng.main",
+            "LITELLM_LOCAL_MODEL_COST_MAP": "False",
             "OPENAI_API_KEY": "provider-secret",
             "ANTHROPIC_API_KEY": "provider-secret-too",
             "LITELLM_PROXY_API_BASE": "https://remote.invalid",
@@ -163,6 +164,7 @@ def test_agent_child_gets_only_loopback_endpoints_and_no_docker_stdio_or_provide
     assert child_env["PATH"] == "/safe/bin"
     assert child_env["PYTHONPATH"] == "/opt/threadforge/archipelago"
     assert child_env["RRSI_HARNESS_MODULE"] == "harness_eng.main"
+    assert child_env["LITELLM_LOCAL_MODEL_COST_MAP"] == "True"
     assert child_env["OPENAI_API_KEY"] == "threadforge-container-no-secret"
     assert child_env["OPENAI_API_BASE"].startswith("http://127.0.0.1:")
     assert child_env["THREADFORGE_MCP_GATEWAY_URL"] == "http://127.0.0.1:8996/mcp/"

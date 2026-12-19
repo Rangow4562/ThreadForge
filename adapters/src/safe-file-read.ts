@@ -20,28 +20,34 @@ export async function readBoundedRegularFileNoFollow(
 
   let handle: FileHandle | undefined;
   try {
-    const canonicalPathBefore = await resolveRealPathWithoutLinks(filePath);
-    if (!canonicalPathBefore) {
-      throw new Error(`${label} path contains a symbolic link or cannot be resolved safely`);
-    }
-
-    let pathBeforeOpen: Stats;
     try {
-      pathBeforeOpen = await lstat(filePath);
+      handle = await open(
+        filePath,
+        constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0),
+      );
     } catch (error) {
-      if (isCode(error, 'ENOENT')) return undefined;
-      throw new Error(`${label} could not be inspected safely`);
-    }
-    if (!pathBeforeOpen.isFile() || pathBeforeOpen.isSymbolicLink()) {
-      throw new Error(`${label} must be a regular file, not a symbolic link`);
+      if (isCode(error, 'ENOENT')) {
+        const missingPath = await resolveRealPathWithoutLinks(filePath).catch(() => undefined);
+        if (!missingPath) {
+          throw new Error(`${label} path contains a symbolic link or cannot be resolved safely`);
+        }
+        return undefined;
+      }
+      throw new Error(`${label} could not be opened safely`);
     }
 
-    // Recheck the complete path after lstat, then bind the descriptor to that
-    // exact file identity. This rejects parent-directory symlinks/junctions
-    // and detects a parent being swapped while the path is inspected.
+    const opened = await handle.stat();
+    if (!opened.isFile()) throw new Error(`${label} must be a regular file, not a symbolic link`);
+    if (expectedFileIdentity && fileIdentity(opened) !== fileIdentity(expectedFileIdentity)) {
+      throw new Error(`${label} changed before it was read`);
+    }
+    if (opened.size > maxBytes) throw new Error(sizeError);
+
+    // Open first to avoid a path-based check-then-open race. Before reading any
+    // bytes, reject linked parents and bind the descriptor to the resolved path.
     const canonicalPathAtOpen = await resolveRealPathWithoutLinks(filePath);
-    if (!canonicalPathAtOpen || canonicalPathAtOpen !== canonicalPathBefore) {
-      throw new Error(`${label} path changed before it was read`);
+    if (!canonicalPathAtOpen) {
+      throw new Error(`${label} path contains a symbolic link or cannot be resolved safely`);
     }
     let pathAtOpen: Stats;
     try {
@@ -50,31 +56,9 @@ export async function readBoundedRegularFileNoFollow(
       throw new Error(`${label} path changed before it was read`);
     }
     if (!pathAtOpen.isFile() || pathAtOpen.isSymbolicLink() ||
-        fileIdentity(pathAtOpen) !== fileIdentity(pathBeforeOpen)) {
+        fileIdentity(opened) !== fileIdentity(pathAtOpen)) {
       throw new Error(`${label} path changed before it was read`);
     }
-    if (expectedFileIdentity && fileIdentity(pathAtOpen) !== fileIdentity(expectedFileIdentity)) {
-      throw new Error(`${label} changed before it was read`);
-    }
-
-    try {
-      handle = await open(
-        filePath,
-        constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0),
-      );
-    } catch (error) {
-      if (isCode(error, 'ENOENT')) return undefined;
-      throw new Error(`${label} could not be opened safely`);
-    }
-
-    const opened = await handle.stat();
-    if (!opened.isFile() || fileIdentity(opened) !== fileIdentity(pathAtOpen)) {
-      throw new Error(`${label} path changed before it was read`);
-    }
-    if (expectedFileIdentity && fileIdentity(opened) !== fileIdentity(expectedFileIdentity)) {
-      throw new Error(`${label} changed before it was read`);
-    }
-    if (opened.size > maxBytes) throw new Error(sizeError);
 
     const expectedIdentity = fileIdentity(opened);
     const buffer = Buffer.alloc(maxBytes + 1);
@@ -91,7 +75,7 @@ export async function readBoundedRegularFileNoFollow(
     if (bytesRead !== opened.size || bytesRead > maxBytes ||
         fileIdentity(afterRead) !== expectedIdentity || !pathAfterRead?.isFile() ||
         pathAfterRead.isSymbolicLink() || fileIdentity(pathAfterRead) !== expectedIdentity ||
-        canonicalPathAfterRead !== canonicalPathBefore) {
+        canonicalPathAfterRead !== canonicalPathAtOpen) {
       throw new Error(`${label} changed while it was being read`);
     }
 

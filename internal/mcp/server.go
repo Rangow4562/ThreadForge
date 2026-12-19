@@ -543,7 +543,7 @@ func (s *Server) callTool(ctx context.Context, params toolCallParams) (any, erro
 		if err != nil {
 			return nil, err
 		}
-		approvedGraphs := make([]proceduregraph.Graph, 0, len(graphs))
+		approvedGraphs := make([]proceduregraph.Graph, 0)
 		for _, graph := range graphs {
 			if graph.Status == proceduregraph.StatusApproved {
 				approvedGraphs = append(approvedGraphs, graph)
@@ -553,11 +553,8 @@ func (s *Server) callTool(ctx context.Context, params toolCallParams) (any, erro
 		if args.Offset > total {
 			args.Offset = total
 		}
-		end := args.Offset + args.Limit
-		if end > total {
-			end = total
-		}
-		approved := make([]proceduregraph.ProcedureListItem, 0, end-args.Offset)
+		end := args.Offset + min(args.Limit, total-args.Offset)
+		approved := make([]proceduregraph.ProcedureListItem, 0)
 		for _, graph := range approvedGraphs[args.Offset:end] {
 			status, freshness, reason, err := s.procedureFreshness(graph, nil, nil)
 			if err != nil {
@@ -883,12 +880,8 @@ func (s *Server) callTool(ctx context.Context, params toolCallParams) (any, erro
 		if start > total {
 			start = total
 		}
-		end := start + args.Limit
-		if end > total {
-			end = total
-		}
-		page := make([]continuity.TaskHandoff, end-start)
-		copy(page, handoffs[start:end])
+		end := start + min(args.Limit, total-start)
+		page := handoffs[start:end:end]
 		return continuity.TaskHandoffPage{
 			SchemaVersion: continuity.TaskHandoffPageSchemaVersion, TaskID: args.TaskID,
 			Handoffs: page, TotalCount: total, Offset: args.Offset, Limit: args.Limit,

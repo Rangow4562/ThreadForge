@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
-import { lstat, mkdir, open, readFile, realpath, unlink } from 'node:fs/promises';
+import { lstat, mkdir, open, realpath, unlink } from 'node:fs/promises';
 import path from 'node:path';
 
 import { isSameRealPathWithoutLinks, resolveRealPathWithoutLinks } from './path-safety.ts';
+import { readBoundedRegularFileNoFollow } from './safe-file-read.ts';
 
 const maxRuleBytes = 16 << 10;
 const ruleRelativePath = '.cursor/rules/threadforge-memory.mdc';
@@ -156,12 +157,14 @@ async function readOptionalRegularFile(filePath: string): Promise<Buffer | undef
   if (!info) return undefined;
   if (!info.isFile() || info.isSymbolicLink()) throw new Error('Cursor memory rule must be a regular file, not a symbolic link');
   if (info.size > maxRuleBytes) throw new Error('existing Cursor memory rule exceeds the local size limit');
-  const bytes = await readFile(filePath);
-  const afterRead = await lstat(filePath).catch(() => null);
-  if (!afterRead?.isFile() || afterRead.isSymbolicLink() || afterRead.size !== info.size || afterRead.mtimeMs !== info.mtimeMs) {
-    throw new Error('Cursor memory rule changed while being read');
-  }
-  return bytes;
+  const bounded = await readBoundedRegularFileNoFollow(
+    filePath,
+    maxRuleBytes,
+    'Cursor memory rule',
+    'existing Cursor memory rule exceeds the local size limit',
+    info,
+  );
+  return bounded?.bytes;
 }
 
 async function writeExclusive(filePath: string, bytes: Buffer): Promise<void> {

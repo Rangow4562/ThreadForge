@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { assertLoopbackEndpoint, emitEvents, type ThreadforgeEvent } from './emit.ts';
 import { isSameRealPathWithoutLinks, isWithinRealPaths } from './path-safety.ts';
+import { readBoundedRegularFileNoFollow } from './safe-file-read.ts';
 
 const stateSchema = 'threadforge.cline-history-cursor.v1';
 const defaultMaxSessions = 1_000;
@@ -914,24 +915,11 @@ async function assertStateOutsideSources(statePath: string, roots: { cline?: str
 async function readState(statePath: string): Promise<CursorState> {
   const initial: CursorState = { schema_version: stateSchema, version: 1, sources: {} };
   await rejectSymlinkParents(path.dirname(statePath));
-  const info = await lstat(statePath).catch((error: unknown) => isCode(error, 'ENOENT') ? null : Promise.reject(error));
-  if (!info) return initial;
-  if (!info.isFile() || info.isSymbolicLink() || info.size > maxStateBytes) throw new Error('Cline cursor must be a bounded regular file');
-  let handle: FileHandle | undefined;
-  let data: Buffer;
-  try {
-    handle = await open(statePath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
-    const opened = await handle.stat();
-    if (!sameFile(info, opened) || opened.size > maxStateBytes || opened.size !== info.size) throw new Error('Cline cursor changed before reading');
-    data = await readHandleBounded(handle, maxStateBytes);
-    const after = await handle.stat();
-    const afterPath = await lstat(statePath).catch(() => null);
-    if (data.byteLength !== opened.size || !sameFile(opened, after) || !sameFile(opened, afterPath) ||
-        after.size !== opened.size || after.mtimeMs !== opened.mtimeMs) throw new Error('Cline cursor changed during reading');
-  } catch (error) {
-    if (error instanceof Error && error.message.startsWith('Cline cursor')) throw error;
-    throw new Error('Cline cursor could not be opened safely');
-  } finally { await handle?.close().catch(() => {}); }
+  const snapshot = await readBoundedRegularFileNoFollow(
+    statePath, maxStateBytes, 'Cline cursor', 'Cline cursor must be a bounded regular file',
+  );
+  if (!snapshot) return initial;
+  const data = snapshot.bytes;
   let value: unknown;
   try { value = parseBoundedJson(new TextDecoder('utf-8', { fatal: true }).decode(data)); } catch { throw new Error('Cline cursor state is malformed'); }
   const state = asRecord(value);

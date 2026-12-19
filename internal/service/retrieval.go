@@ -14,6 +14,8 @@ import (
 	"github.com/threadforge-ai/threadforge/pkg/projectmemory"
 )
 
+const maxContextItems = 32
+
 var sha256FingerprintPattern = regexp.MustCompile(`^[a-f0-9]{64}$`)
 
 type ContextRequestError struct{ Message string }
@@ -95,7 +97,7 @@ func RetrieveContextWithProjectRoot(
 	localFingerprintError := false
 	projectRoot = strings.TrimSpace(projectRoot)
 	if projectRoot != "" {
-		candidates := make([]proceduregraph.Graph, 0, request.MaxItems)
+		candidates := make([]proceduregraph.Graph, 0, maxContextItems)
 		for _, graph := range rankedGraphs {
 			if matchesProcedureApplicability(graph, request.Paths, request.Modules) {
 				candidates = append(candidates, graph)
@@ -364,7 +366,7 @@ func validateContextRequest(request *ContextRequest) error {
 	if request.MaxTokens == 0 {
 		request.MaxTokens = 4000
 	}
-	if request.MaxItems < 1 || request.MaxItems > 32 || request.MaxTokens < 1 || request.MaxTokens > 16000 {
+	if request.MaxItems < 1 || request.MaxItems > maxContextItems || request.MaxTokens < 1 || request.MaxTokens > 16000 {
 		return &ContextRequestError{Message: "max_items must be 1-32 and max_tokens 1-16000"}
 	}
 	return nil

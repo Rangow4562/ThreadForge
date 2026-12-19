@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
-import { lstat, mkdir, open, readFile, realpath, unlink } from 'node:fs/promises';
+import { lstat, mkdir, open, realpath, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { isSameRealPathWithoutLinks } from './path-safety.ts';
 import { loadReviewedPortableSkillExport } from './cline-skill-config.ts';
+import { readBoundedRegularFileNoFollow } from './safe-file-read.ts';
 
 const maxPromptBytes = 256 << 10;
 const promptSafetyPreamble = [
@@ -168,12 +169,14 @@ async function readOptionalRegularFile(filePath: string, byteLimit: number): Pro
   if (!info) return undefined;
   if (!info.isFile() || info.isSymbolicLink()) throw new Error('Copilot prompt target must be a regular file, not a symbolic link');
   if (info.size > byteLimit) throw new Error('existing Copilot prompt exceeds the 256 KiB local limit');
-  const bytes = await readFile(filePath);
-  const afterRead = await lstat(filePath).catch(() => null);
-  if (!afterRead?.isFile() || afterRead.isSymbolicLink() || afterRead.size !== info.size || afterRead.mtimeMs !== info.mtimeMs) {
-    throw new Error('Copilot prompt target changed while it was being read');
-  }
-  return bytes;
+  const bounded = await readBoundedRegularFileNoFollow(
+    filePath,
+    byteLimit,
+    'Copilot prompt target',
+    'existing Copilot prompt exceeds the 256 KiB local limit',
+    info,
+  );
+  return bounded?.bytes;
 }
 
 async function readOwner(filePath: string): Promise<OwnerMarker | undefined> {

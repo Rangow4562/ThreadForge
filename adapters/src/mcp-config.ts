@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
-import { lstat, mkdir, open, readFile, realpath, rename, unlink } from 'node:fs/promises';
+import { lstat, mkdir, open, realpath, rename, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import {
   installQwenProjectMcpServer,
@@ -10,6 +10,7 @@ import {
   updateQwenProjectMcpServer,
 } from './qwen-hooks-config.ts';
 import { looksCredentialLikeMcpValue, managedMcpArgument } from './mcp-contract.ts';
+import { readBoundedRegularFileNoFollow } from './safe-file-read.ts';
 
 export { managedMcpArgument } from './mcp-contract.ts';
 
@@ -234,12 +235,14 @@ async function ensureSafeDirectory(root: string, target: string): Promise<void> 
 async function readConfig(filePath: string): Promise<ConfigObject> {
   let bytes: Buffer;
   try {
-    const stat = await lstat(filePath);
-    if (!stat.isFile() || stat.isSymbolicLink()) {
-      throw new Error('project MCP config must be a regular file, not a symbolic link');
-    }
-    if (stat.size > maxConfigBytes) throw new Error('project MCP config exceeds the local size limit');
-    bytes = await readFile(filePath);
+    const bounded = await readBoundedRegularFileNoFollow(
+      filePath,
+      maxConfigBytes,
+      'project MCP config',
+      'project MCP config exceeds the local size limit',
+    );
+    if (!bounded) return {};
+    bytes = bounded.bytes;
   } catch (error) {
     if (isCode(error, 'ENOENT')) return {};
     if (error instanceof Error && error.message.startsWith('project MCP config')) throw error;

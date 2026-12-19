@@ -124,6 +124,29 @@ test('preview maps Cursor agent transcripts without retaining prompts, reasoning
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
+test('normalizes large Cursor user-query wrappers without a backtracking expression', async () => {
+  const root = await tempRoot();
+  const wrapped = `<user_query>${' '.repeat(50_000)}visible prompt${' '.repeat(50_000)}</user_query> trailing text`;
+  const { projectsDir } = await transcript(root, 'wrapped-query.jsonl', [user('private-user-id', wrapped)]);
+  const receiver = await createReceiver();
+  try {
+    const result = await syncCursorHistory({
+      projectsDir,
+      statePath: path.join(root, 'state.json'),
+      endpoint: receiver.endpoint,
+      includeContent: true,
+    });
+    assert.equal(result.complete, true);
+    const prompt = receiver.events.find((event) => event.event.action === 'prompt.submitted');
+    const encoded = JSON.stringify(prompt);
+    assert.ok(encoded.includes('visible prompt trailing text'));
+    assert.equal(encoded.includes('<user_query>'), false);
+  } finally {
+    await receiver.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test('read-only Composer polling maps committed bubbles, hashes cursors, and withholds private text by default', async () => {
   const root = await tempRoot();
   const globalDbPath = path.join(root, 'state.vscdb');

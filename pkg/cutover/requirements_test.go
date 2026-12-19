@@ -666,15 +666,20 @@ func TestRequiredCIGateIncludesFullPythonOptionalExtrasMatrix(t *testing.T) {
 	}
 	gateNeedsExtras := false
 	gateNeedsCodeQL := false
+	gateNeedsCodeQLAlerts := false
 	for _, item := range needs.Content {
 		gateNeedsExtras = gateNeedsExtras || item.Value == "python-all-extras"
 		gateNeedsCodeQL = gateNeedsCodeQL || item.Value == "codeql"
+		gateNeedsCodeQLAlerts = gateNeedsCodeQLAlerts || item.Value == "codeql-alert-gate"
 	}
 	if !gateNeedsExtras {
 		t.Error("Required CI gate must depend on the Python all-extras job")
 	}
 	if !gateNeedsCodeQL {
 		t.Error("Required CI gate must depend on CodeQL security analysis")
+	}
+	if !gateNeedsCodeQLAlerts {
+		t.Error("Required CI gate must depend on the CodeQL high/critical alert gate")
 	}
 	gateSteps := workflowYAMLValue(gate, "steps")
 	if gateSteps == nil || gateSteps.Kind != yaml.SequenceNode || len(gateSteps.Content) == 0 {
@@ -687,12 +692,22 @@ func TestRequiredCIGateIncludesFullPythonOptionalExtrasMatrix(t *testing.T) {
 	if !strings.Contains(workflowYAMLScalar(env, "CODEQL_RESULT"), "needs.codeql.result") {
 		t.Error("Required CI gate must consume the CodeQL result")
 	}
+	if !strings.Contains(workflowYAMLScalar(env, "CODEQL_ALERT_GATE_RESULT"), "needs.codeql-alert-gate.result") {
+		t.Error("Required CI gate must consume the CodeQL alert-gate result")
+	}
+	if workflowYAMLScalar(env, "FORK_PULL_REQUEST") == "" {
+		t.Error("Required CI gate must explicitly identify fork pull requests")
+	}
 	run := workflowYAMLScalar(gateSteps.Content[0], "run")
 	if !strings.Contains(run, `"$python_extras_result" != "success"`) {
 		t.Error("Required CI gate must fail when the all-extras job does not succeed")
 	}
 	if !strings.Contains(run, `"$codeql_result" != "success"`) {
 		t.Error("Required CI gate must fail when CodeQL does not succeed")
+	}
+	if !strings.Contains(run, `"$codeql_alert_gate_result" != "success"`) ||
+		!strings.Contains(run, `"$fork_pull_request" == "true"`) {
+		t.Errorf("Required CI gate must require a successful alert gate except when fork SARIF upload is disabled; run=%q", run)
 	}
 }
 
@@ -754,6 +769,9 @@ func TestCodeQLScansSupportedLanguagesWithLeastPrivilegeAndReleaseGating(t *test
 				workflowYAMLScalar(with, "queries") != "+security-extended" {
 				t.Error("CodeQL init must analyze the selected language with extended security queries")
 			}
+			if workflowYAMLScalar(with, "config-file") != "./.github/codeql/codeql-config.yml" {
+				t.Error("CodeQL init must use the repository's narrowly scoped generated-diagram exclusion")
+			}
 		}
 		if strings.HasPrefix(uses, "github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3") {
 			analyzeFound = true
@@ -767,17 +785,64 @@ func TestCodeQLScansSupportedLanguagesWithLeastPrivilegeAndReleaseGating(t *test
 		t.Errorf("CodeQL init/analyze actions missing: init=%t analyze=%t", initFound, analyzeFound)
 	}
 
+	alertGate := workflowYAMLValue(jobs, "codeql-alert-gate")
+	if alertGate == nil {
+		t.Fatal("CodeQL alert gate job is missing")
+	}
+	alertGateNeeds := workflowYAMLValue(alertGate, "needs")
+	if alertGateNeeds == nil || alertGateNeeds.Kind != yaml.SequenceNode ||
+		len(alertGateNeeds.Content) != 1 || alertGateNeeds.Content[0].Value != "codeql" {
+		t.Errorf("CodeQL alert gate must wait for all CodeQL analyses: %v", alertGateNeeds)
+	}
+	alertGatePermissions := workflowYAMLValue(alertGate, "permissions")
+	if workflowYAMLScalar(alertGatePermissions, "contents") != "read" ||
+		workflowYAMLScalar(alertGatePermissions, "security-events") != "read" {
+		t.Errorf("CodeQL alert gate must use read-only repository/security permissions: %v", alertGatePermissions)
+	}
+	alertGateIf := workflowYAMLScalar(alertGate, "if")
+	if !strings.Contains(alertGateIf, "github.event_name != 'pull_request'") ||
+		!strings.Contains(alertGateIf, "github.event.pull_request.head.repo.full_name == github.repository") {
+		t.Errorf("CodeQL alert gate must explicitly skip fork PRs whose SARIF is not uploaded: %q", alertGateIf)
+	}
+	alertGateSteps := workflowYAMLValue(alertGate, "steps")
+	if alertGateSteps == nil || alertGateSteps.Kind != yaml.SequenceNode {
+		t.Fatal("CodeQL alert gate steps are missing")
+	}
+	alertScriptFound := false
+	alertTokenBound := false
+	for _, step := range alertGateSteps.Content {
+		alertScriptFound = alertScriptFound || strings.Contains(workflowYAMLScalar(step, "run"), "scripts/check_codeql_alerts.py")
+		alertTokenBound = alertTokenBound || workflowYAMLScalar(workflowYAMLValue(step, "env"), "GH_TOKEN") == "${{ github.token }}"
+	}
+	if !alertScriptFound {
+		t.Error("CodeQL alert gate must run the tested exact-ref alert checker")
+	}
+	if !alertTokenBound {
+		t.Error("CodeQL alert gate must pass the scoped workflow token through GH_TOKEN")
+	}
+	configData := readRepositoryDocument(t, filepath.Join("..", "..", ".github", "codeql", "codeql-config.yml"))
+	var config yaml.Node
+	if err := yaml.Unmarshal(configData, &config); err != nil {
+		t.Fatalf("parse CodeQL configuration: %v", err)
+	}
+	ignoredPaths := workflowYAMLValue(config.Content[0], "paths-ignore")
+	if ignoredPaths == nil || ignoredPaths.Kind != yaml.SequenceNode || len(ignoredPaths.Content) != 1 ||
+		ignoredPaths.Content[0].Value != "docs/diagrams/**/*.html" {
+		t.Errorf("CodeQL may ignore only generated diagram HTML, got %v", ignoredPaths)
+	}
+
 	for _, jobName := range []string{"python-license-evidence", "release-candidate", "browser-extension-candidate", "engineering-runtime-sbom"} {
 		job := workflowYAMLValue(jobs, jobName)
 		needs := workflowYAMLValue(job, "needs")
-		found := false
+		foundCodeQL, foundAlertGate := false, false
 		if needs != nil && needs.Kind == yaml.SequenceNode {
 			for _, need := range needs.Content {
-				found = found || need.Value == "codeql"
+				foundCodeQL = foundCodeQL || need.Value == "codeql"
+				foundAlertGate = foundAlertGate || need.Value == "codeql-alert-gate"
 			}
 		}
-		if !found {
-			t.Errorf("release/evidence job %q must wait for CodeQL", jobName)
+		if !foundCodeQL || !foundAlertGate {
+			t.Errorf("release/evidence job %q must wait for CodeQL analysis and its alert gate", jobName)
 		}
 	}
 }

@@ -1,10 +1,11 @@
 import { constants } from 'node:fs';
-import { lstat, mkdir, open, readFile, realpath, rename, unlink } from 'node:fs/promises';
+import { lstat, mkdir, open, realpath, rename, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { isMap, isScalar, isSeq, parseDocument, type YAMLMap, type YAMLSeq } from 'yaml';
 import { verifyInstalledProjectSkill } from './cline-skill-config.ts';
 import { isSameRealPathWithoutLinks } from './path-safety.ts';
+import { readBoundedRegularFileNoFollow } from './safe-file-read.ts';
 
 const maxAiderConfigBytes = 1 << 20;
 const maxOwnershipBytes = 4096;
@@ -211,16 +212,10 @@ async function withProjectLock<T>(root: string, action: () => Promise<T>): Promi
 }
 
 async function readSnapshot(filePath: string): Promise<Snapshot> {
-  const info = await lstat(filePath).catch((error: unknown) => isCode(error, 'ENOENT') ? null : Promise.reject(error));
-  if (!info) return { mode: 0o600 };
-  if (!info.isFile() || info.isSymbolicLink()) throw new Error('Aider project config must be a regular file, not a symbolic link');
-  if (info.size > maxAiderConfigBytes) throw new Error('Aider project config exceeds the 1 MiB local limit');
-  const bytes = await readFile(filePath);
-  const after = await lstat(filePath).catch(() => null);
-  if (!after?.isFile() || after.isSymbolicLink() || after.size !== info.size || after.mtimeMs !== info.mtimeMs) {
-    throw new Error('Aider project config changed while it was being read');
-  }
-  return { bytes, mode: info.mode & 0o777 };
+  const snapshot = await readBoundedRegularFileNoFollow(
+    filePath, maxAiderConfigBytes, 'Aider project config', 'Aider project config exceeds the 1 MiB local limit',
+  );
+  return snapshot ? { bytes: snapshot.bytes, mode: snapshot.mode } : { mode: 0o600 };
 }
 
 function parseAiderConfig(bytes?: Buffer): { document: AiderDocument; root: AiderMap; bom: boolean } {
@@ -308,15 +303,9 @@ async function ownershipFilePath(root: string, skillPath: string, create: boolea
 }
 
 async function readOwnership(filePath: string): Promise<OwnershipSnapshot> {
-  const info = await lstat(filePath).catch((error: unknown) => isCode(error, 'ENOENT') ? null : Promise.reject(error));
-  if (!info) return { mode: 0o600 };
-  if (!info.isFile() || info.isSymbolicLink()) throw new Error('Aider ownership record must be a regular file, not a symbolic link');
-  if (info.size > maxOwnershipBytes) throw new Error('Aider ownership record exceeds the local size limit');
-  const bytes = await readFile(filePath);
-  const after = await lstat(filePath).catch(() => null);
-  if (!after?.isFile() || after.isSymbolicLink() || after.size !== info.size || after.mtimeMs !== info.mtimeMs) {
-    throw new Error('Aider ownership record changed while it was being read');
-  }
+  const snapshot = await readBoundedRegularFileNoFollow(filePath, maxOwnershipBytes, 'Aider ownership record');
+  if (!snapshot) return { mode: 0o600 };
+  const { bytes } = snapshot;
   let value: unknown;
   try { value = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)); }
   catch { throw new Error('Aider ownership record is malformed'); }
@@ -329,7 +318,7 @@ async function readOwnership(filePath: string): Promise<OwnershipSnapshot> {
       typeof record.read_key_created !== 'boolean' || typeof record.config_created !== 'boolean') {
     throw new Error('Aider ownership record is malformed');
   }
-  return { record: record as OwnershipRecord, bytes, mode: info.mode & 0o777 };
+  return { record: record as OwnershipRecord, bytes, mode: snapshot.mode };
 }
 
 async function writeOwnershipExclusive(filePath: string, record: OwnershipRecord): Promise<void> {

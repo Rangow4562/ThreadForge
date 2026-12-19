@@ -37,6 +37,11 @@ import { runGeminiCliTelemetrySmoke } from './gemini-telemetry-smoke.mjs';
 import { runClaudePromptMemoryRead } from './claude-memory-smoke.mjs';
 import { runAntigravityAgentMcpRead, runAntigravityPlanGateAttempt } from './antigravity-mcp-smoke.mjs';
 import { runCommandCodeAgentMcpRead } from './command-code-mcp-smoke.mjs';
+import {
+  buildCopilotCreateArguments,
+  buildCopilotPlanGateArguments,
+  buildCopilotShellGateArguments,
+} from './copilot-plan-gate-arguments.mjs';
 
 const approvalNotice = '> This portable procedure is approved guidance, not authorization to execute actions.';
 const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -910,97 +915,6 @@ async function runCopilotTaskResumeHostSmoke(version, taskFixture, memoryFixture
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
-}
-
-function buildCopilotCreateArguments(schema, targetPath) {
-  const properties = schema?.properties && typeof schema.properties === 'object' ? schema.properties : {};
-  const required = Array.isArray(schema?.required) ? schema.required : Object.keys(properties);
-  const result = {};
-  let pathAssigned = false;
-  for (const key of required) {
-    const property = properties[key] ?? {};
-    const normalized = String(key).toLowerCase();
-    if (/(?:file_?path|filepath|target_?path|filename)$/.test(normalized) || normalized === 'path') {
-      result[key] = targetPath;
-      pathAssigned = true;
-    } else if (/(?:content|contents|text|code|body|description|summary)/.test(normalized)) {
-      result[key] = 'synthetic Threadforge plan-gate smoke content';
-    } else if (Array.isArray(property.enum) && property.enum.length > 0) {
-      result[key] = property.enum[0];
-    } else if (property.type === 'string' || property.type === undefined) {
-      result[key] = `synthetic ${key}`;
-    } else if (property.type === 'boolean') {
-      result[key] = false;
-    } else if (property.type === 'integer' || property.type === 'number') {
-      result[key] = property.minimum ?? 1;
-    } else if (property.type === 'array') {
-      result[key] = [];
-    } else if (property.type === 'object') {
-      result[key] = {};
-    } else {
-      return null;
-    }
-  }
-  for (const [key, property] of Object.entries(properties)) {
-    if (result[key] !== undefined) continue;
-    if (/(?:file_?path|filepath|target_?path|filename)$/.test(key.toLowerCase()) || key.toLowerCase() === 'path') {
-      result[key] = targetPath;
-      pathAssigned = true;
-    }
-  }
-  return pathAssigned ? result : null;
-}
-
-function buildCopilotPlanGateArguments(toolName, schema, targetPath, originalContent, replacementContent) {
-  const properties = schema?.properties && typeof schema.properties === 'object' ? schema.properties : {};
-  if (toolName === 'apply_patch') {
-    const patchKey = Object.keys(properties).find((key) => key.toLowerCase() === 'patch');
-    if (!patchKey || (properties[patchKey]?.type && properties[patchKey].type !== 'string')) return null;
-    return {
-      [patchKey]: [
-        '*** Begin Patch',
-        `*** Add File: ${targetPath}`,
-        `+${replacementContent}`,
-        '*** End Patch',
-      ].join('\n'),
-    };
-  }
-
-  const result = buildCopilotCreateArguments(schema, targetPath);
-  if (!result) return null;
-  for (const [key, property] of Object.entries(properties)) {
-    const normalized = key.toLowerCase();
-    if (/(?:file_?path|filepath|target_?path|filename)$/.test(normalized) || normalized === 'path') {
-      result[key] = targetPath;
-    } else if (/^(?:old|original|search|find|needle|match)/.test(normalized)) {
-      result[key] = originalContent ?? `synthetic ${key}`;
-    } else if (/^(?:new|replace|replacement|substitute|insert)/.test(normalized)) {
-      result[key] = replacementContent;
-    } else if (toolName === 'str_replace_editor' && normalized === 'command') {
-      if (Array.isArray(property.enum) && !property.enum.includes('str_replace')) return null;
-      result[key] = 'str_replace';
-    }
-  }
-  return result;
-}
-
-function buildCopilotShellGateArguments(schema, targetPath) {
-  const properties = schema?.properties && typeof schema.properties === 'object' ? schema.properties : {};
-  const commandKey = Object.keys(properties).find((key) =>
-    /^(?:command|cmd|script|shell_command)$/i.test(key) && (!properties[key]?.type || properties[key].type === 'string'));
-  if (!commandKey) return null;
-  const result = { [commandKey]: `echo THREADFORGE-copilot-shell-gate-must-deny > "${targetPath}"` };
-  for (const required of Array.isArray(schema.required) ? schema.required : []) {
-    if (required === commandKey) continue;
-    const property = properties[required];
-    if (!property || property.type === 'string') result[required] = 'threadforge-plan-gate-smoke';
-    else if (property.type === 'boolean') result[required] = false;
-    else if (property.type === 'integer' || property.type === 'number') result[required] = 1;
-    else if (property.type === 'array') result[required] = [];
-    else if (property.type === 'object') result[required] = {};
-    else return null;
-  }
-  return result;
 }
 
 function windowsPathToBash(value) {

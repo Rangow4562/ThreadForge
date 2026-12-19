@@ -115,6 +115,20 @@ def test_other_hosts_and_non_network_database_errors_are_not_retryable():
     )
 
 
+def test_retry_requires_exact_https_vulnerability_database_authority():
+    for url in (
+        "https://vuln.go.dev.attacker.test/index/modules.json.gz",
+        "https://vuln.go.dev@attacker.test/index/modules.json.gz",
+        "http://vuln.go.dev/index/modules.json.gz",
+        "https://vuln.go.dev:8443/index/modules.json.gz",
+    ):
+        error = (
+            f'govulncheck: fetching vulnerabilities: Get "{url}": '
+            "dial tcp: lookup vuln.go.dev: i/o timeout"
+        )
+        assert not govulncheck.is_retryable_database_fetch_failure(error), url
+
+
 def test_transient_dns_server_failure_is_retryable_only_for_vuln_database():
     error = (
         'govulncheck: fetching vulnerabilities: Get "https://vuln.go.dev/index/modules.json.gz": '

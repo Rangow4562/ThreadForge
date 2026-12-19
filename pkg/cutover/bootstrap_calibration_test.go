@@ -280,6 +280,15 @@ func TestExactRunLabelCalibrationBoundsAssignmentWork(t *testing.T) {
 		trials.CandidateRuns = append(trials.CandidateRuns, run)
 	}
 	for runIndex := range trials.BaselineRuns {
+		trials.BaselineRuns[runIndex].Tasks = appendAdditionalSuccessTasks(trials.BaselineRuns[runIndex].Tasks, 1165)
+	}
+	for runIndex := range trials.CandidateRuns {
+		trials.CandidateRuns[runIndex].Tasks = appendAdditionalSuccessTasks(trials.CandidateRuns[runIndex].Tasks, 1165)
+	}
+	if _, err := DeriveEvaluationMetrics(trials); err != nil {
+		t.Fatalf("rejected the maximum allowed exact run-label workload: %v", err)
+	}
+	for runIndex := range trials.BaselineRuns {
 		trials.BaselineRuns[runIndex].Tasks = appendAdditionalSuccessTasks(trials.BaselineRuns[runIndex].Tasks, 1166)
 	}
 	for runIndex := range trials.CandidateRuns {

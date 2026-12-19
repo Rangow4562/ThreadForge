@@ -1,5 +1,15 @@
 # Public release status
 
+## Current production-readiness recheck — December 19, 2026
+
+The default branch remains `d365e037cca70647b174abc53c296fa4ab721647`. Its latest non-publishing `0.5.1` rehearsal is run `50231306841` on that exact commit. The required CI gate and CLI/Python/browser candidate jobs passed, but candidate assembly and the human license-review index were skipped after the Engineering runtime image job failed: the built image archive did not yield the immutable config digest required by its receipt. No candidate bundle, tag, or public release was created. PR #21 contains the archive-derived digest fix at `7c4c2b895f8cfc3cd5eaecace0e2c6a1de375afb`; exact-head run `50236796382` completed successfully (40 successful checks, six pull-request-policy skips, zero failures). PR #21 remains open and requires an approving review from someone with write access. Rerun the non-publishing rehearsal only after the fix is approved and merged to `main`.
+
+Read-only `migrate inspect` was rerun on December 19 against the four supplied legacy checkouts. Beacon reports one ready file/record (2,907 bytes). AnyJev reports 306 scanned files, 304 ready files, two credential-path exclusions, and 419 preview records (27,445,135 bytes). Mancode and RRSI each report zero eligible files, records, and bytes, with the empty-set SHA-256. No snapshot or apply was run. The Mancode and RRSI code checkouts are not the authoritative workspace/team and run-history roots needed for migration reconciliation.
+
+The published stable release is still `v0.5.0` (November 5, 2026) with only five assets: four platform archives and `checksums.txt`, not the pinned 18-payload candidate inventory. No corrective release was made. GitHub's Dependabot alerts endpoint returned zero open alerts on this recheck; this does not resolve the separate license inventory/review gaps. PR #46's full-tree migration backup fix is open at `d9a917c7f8cc3e87e360bebf684e336414c1adb1`; exact-head run `50482085231` currently has 34 successful checks, four in progress, and no failures, with qualified approval still required.
+
+Threadforge remains **not production/cutover ready**. Full documented product/host parity, populated authoritative-source migration and reconciliation, independently sourced held-out efficacy/cost/no-regression evidence, human legal/privacy/security/name approvals, rollback rehearsal, correction and verification of the published assets, qualified review, and signed cutover authorization remain open. Do not publish a new release or retire legacy products until every acceptance gate passes.
+
 ## Current production-readiness recheck — December 18, 2026
 
 The default branch is `d365e037cca70647b174abc53c296fa4ab721647`. PR #21 is at `1bdbda4bb412c7f9f635fcf5fe143efa69db68a7`; exact-head run `50048841545` attempt 5 completed with 39 successful jobs, six pull-request-policy skips, zero failures/cancellations, and a passing `Required CI gate`. Its Ubuntu/Python 3.11 suite passed `Build Engineering image and verify archive-derived config digest`. PR #21 remains `OPEN` / `BLOCKED` / `REVIEW_REQUIRED`; no qualifying approval is recorded.

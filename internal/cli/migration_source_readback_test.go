@@ -764,6 +764,9 @@ type migrationSourceReadbackResult struct {
 	Coverage     migrationcoverage.Report
 }
 
+// Full independent-backup verification can be I/O-bound on large real checkouts.
+const migrationReadbackInterruptionTimeout = 10 * time.Minute
+
 func runConfiguredMigrationSourceReadback(t *testing.T, product migrate.Product, sourceRoot string) migrationSourceReadbackResult {
 	t.Helper()
 	absoluteRoot, err := filepath.Abs(sourceRoot)
@@ -917,26 +920,31 @@ func interruptMigrationApplyAndVerifyAtomicRecovery(t *testing.T, migrationID, m
 	ready := make(chan error, 1)
 	go func() {
 		scanner := bufio.NewScanner(stdout)
+		var childOutput strings.Builder
 		for scanner.Scan() {
-			if strings.TrimSpace(scanner.Text()) == "MIGRATION_PROGRESS_READY" {
+			line := strings.TrimSpace(scanner.Text())
+			if line == "MIGRATION_PROGRESS_READY" {
 				ready <- nil
 				return
 			}
+			if childOutput.Len() < 8192 {
+				_, _ = fmt.Fprintf(&childOutput, "%s\n", line)
+			}
 		}
 		if err := scanner.Err(); err != nil {
-			ready <- err
+			ready <- fmt.Errorf("read migration helper output: %w; stdout=%s", err, childOutput.String())
 			return
 		}
-		ready <- errors.New("migration CLI exited before staging its first row")
+		ready <- fmt.Errorf("migration CLI exited before staging its first row; stdout=%s", childOutput.String())
 	}()
 	select {
 	case err := <-ready:
 		if err != nil {
 			_ = command.Process.Kill()
-			_ = command.Wait()
-			t.Fatalf("migration %s missed its interruption point: %v; stderr=%s", migrationID, err, stderr.String())
+			waitErr := command.Wait()
+			t.Fatalf("migration %s missed its interruption point: %v; child_wait=%v; stderr=%s", migrationID, err, waitErr, stderr.String())
 		}
-	case <-time.After(120 * time.Second):
+	case <-time.After(migrationReadbackInterruptionTimeout):
 		_ = command.Process.Kill()
 		_ = command.Wait()
 		t.Fatalf("migration %s did not reach its interruption point; stderr=%s", migrationID, stderr.String())

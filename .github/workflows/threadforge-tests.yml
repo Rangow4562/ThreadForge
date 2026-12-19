@@ -220,6 +220,8 @@ jobs:
       GOTOOLCHAIN: local
     strategy:
       fail-fast: false
+      # The required and all-extras matrices share hosted macOS capacity; cap each matrix to two concurrent jobs.
+      max-parallel: 2
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
         python: ['3.11', '3.12', '3.13', '3.14']
@@ -424,6 +426,8 @@ jobs:
       GOTOOLCHAIN: local
     strategy:
       fail-fast: false
+      # Keep this matrix from saturating the macOS pool alongside the required-suite matrix.
+      max-parallel: 2
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
         python: ['3.11', '3.12', '3.13', '3.14']

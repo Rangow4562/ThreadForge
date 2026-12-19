@@ -185,7 +185,7 @@ func newCutoverAttestationFixture(t *testing.T) cutoverAttestationFixture {
 		SchemaVersion: cutover.EvaluationTrialsSchemaVersion, Domain: "beacon", LegacyVersion: "pinned-legacy",
 		LegacyCommit: legacyCommit, DatasetSHA256: strings.Repeat("d", 64), HeldOut: true,
 		Evaluator:        cutover.Evaluator{ID: "fixture-evaluator", Version: "1.0.0", SHA256: strings.Repeat("e", 64)},
-		NoiseCalibration: cutover.NoiseCalibration{Method: "paired_task_and_independent_run_bootstrap_null_v2", Seed: 17, BootstrapResamples: 200, ConfidenceLevel: 0.95},
+		NoiseCalibration: cutover.NoiseCalibration{Method: "paired_task_and_exact_run_label_permutation_v3", ConfidenceLevel: 0.95},
 	}
 	for runIndex := 0; runIndex < 8; runIndex++ {
 		run := cutover.EvaluationRun{RunID: cutoverAttestationDigest(fmt.Sprintf("baseline-%d", runIndex))}

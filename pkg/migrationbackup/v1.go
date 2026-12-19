@@ -20,7 +20,7 @@ import (
 const SchemaVersion = "threadforge.migration-source-backup-verification.v1"
 
 const (
-	maxFiles         = 10000
+	maxFiles         = 25000
 	maxEntries       = 100000
 	maxTotalBytes    = int64(1 << 30)
 	maxTreeFileBytes = maxTotalBytes

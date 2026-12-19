@@ -49,6 +49,27 @@ func TestVerifySnapshotReportsExactIndependentCopyWithoutPathsOrContent(t *testi
 	}
 }
 
+func TestValidateBoundsExpandedWholeTreeFileCount(t *testing.T) {
+	digest := strings.Repeat("a", 64)
+	report := Report{
+		SchemaVersion: SchemaVersion, Product: string(migrate.Beacon),
+		SourceFingerprint: digest, CurrentSourceFingerprint: digest,
+		SnapshotSHA256: digest, SourceTreeSHA256: digest, BackupTreeSHA256: digest,
+		// The supplied clean Beacon checkout currently contains 18,237 regular
+		// files, including unrelated repository metadata retained in the backup.
+		SourceFiles: 18237, BackupFiles: 18237, SourceBytes: 1, BackupBytes: 1, Status: "verified",
+	}
+	if err := Validate(report); err != nil {
+		t.Fatalf("valid full-repository backup receipt exceeded its file bound: %v", err)
+	}
+
+	report.SourceFiles = maxFiles + 1
+	report.BackupFiles = maxFiles + 1
+	if err := Validate(report); err == nil {
+		t.Fatal("backup receipt beyond the bounded whole-tree file limit was accepted")
+	}
+}
+
 func TestVerifySnapshotStreamsLargeUnimportedGitMetadataFile(t *testing.T) {
 	sourceRoot, backupRoot := backupFixture(t)
 	writeBackupFixtureFile(t, filepath.Join(sourceRoot, ".beacon", "endpoint", "logs", "runtime.jsonl"),

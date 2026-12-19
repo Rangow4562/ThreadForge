@@ -24,13 +24,13 @@
       "$ref": "#/$defs/sha256",
       "description": "Deterministic tree commitment; credential-bearing paths contribute a normalized path-only commitment instead of a per-file content digest."
     },
-    "source_files": { "type": "integer", "minimum": 0, "maximum": 10000 },
-    "backup_files": { "type": "integer", "minimum": 0, "maximum": 10000 },
+    "source_files": { "type": "integer", "minimum": 0, "maximum": 25000 },
+    "backup_files": { "type": "integer", "minimum": 0, "maximum": 25000 },
     "source_bytes": { "type": "integer", "minimum": 0, "maximum": 1073741824 },
     "backup_bytes": { "type": "integer", "minimum": 0, "maximum": 1073741824 },
-    "different_files": { "type": "integer", "minimum": 0, "maximum": 10000 },
-    "snapshot_source_mismatches": { "type": "integer", "minimum": 0, "maximum": 10000 },
-    "shared_files": { "type": "integer", "minimum": 0, "maximum": 10000 },
+    "different_files": { "type": "integer", "minimum": 0, "maximum": 25000 },
+    "snapshot_source_mismatches": { "type": "integer", "minimum": 0, "maximum": 25000 },
+    "shared_files": { "type": "integer", "minimum": 0, "maximum": 25000 },
     "status": { "enum": ["verified", "mismatch"] }
   },
   "$defs": {

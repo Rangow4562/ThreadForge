@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { lstat, mkdtemp, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -61,6 +61,29 @@ test('does not return data read through a symbolic link', async (t) => {
     }
     await assert.rejects(readBoundedRegularFileNoFollow(link, 128, 'fixture'));
   } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('rejects a regular file reached through a symbolic-link parent', async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'threadforge-safe-file-parent-link-'));
+  const targetDirectory = path.join(root, 'outside');
+  const linkedDirectory = path.join(root, 'allowed');
+  try {
+    await mkdir(targetDirectory);
+    await writeFile(path.join(targetDirectory, 'settings.json'), 'fixture-only');
+    try {
+      await symlink(targetDirectory, linkedDirectory, process.platform === 'win32' ? 'junction' : 'dir');
+    } catch {
+      t.skip('directory symlink or junction creation is unavailable in this environment');
+      return;
+    }
+    await assert.rejects(
+      readBoundedRegularFileNoFollow(path.join(linkedDirectory, 'settings.json'), 64, 'fixture'),
+      /symbolic link|changed before it was read/,
+    );
+  } finally {
+    await rm(linkedDirectory, { recursive: true, force: true }).catch(() => {});
     await rm(root, { recursive: true, force: true });
   }
 });

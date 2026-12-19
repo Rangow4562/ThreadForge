@@ -1,5 +1,6 @@
 import { constants, type Stats } from 'node:fs';
 import { lstat, open, type FileHandle } from 'node:fs/promises';
+import { resolveRealPathWithoutLinks } from './path-safety.ts';
 
 export type BoundedRegularFile = { bytes: Buffer; mode: number };
 
@@ -19,6 +20,43 @@ export async function readBoundedRegularFileNoFollow(
 
   let handle: FileHandle | undefined;
   try {
+    const canonicalPathBefore = await resolveRealPathWithoutLinks(filePath);
+    if (!canonicalPathBefore) {
+      throw new Error(`${label} path contains a symbolic link or cannot be resolved safely`);
+    }
+
+    let pathBeforeOpen: Stats;
+    try {
+      pathBeforeOpen = await lstat(filePath);
+    } catch (error) {
+      if (isCode(error, 'ENOENT')) return undefined;
+      throw new Error(`${label} could not be inspected safely`);
+    }
+    if (!pathBeforeOpen.isFile() || pathBeforeOpen.isSymbolicLink()) {
+      throw new Error(`${label} must be a regular file, not a symbolic link`);
+    }
+
+    // Recheck the complete path after lstat, then bind the descriptor to that
+    // exact file identity. This rejects parent-directory symlinks/junctions
+    // and detects a parent being swapped while the path is inspected.
+    const canonicalPathAtOpen = await resolveRealPathWithoutLinks(filePath);
+    if (!canonicalPathAtOpen || canonicalPathAtOpen !== canonicalPathBefore) {
+      throw new Error(`${label} path changed before it was read`);
+    }
+    let pathAtOpen: Stats;
+    try {
+      pathAtOpen = await lstat(filePath);
+    } catch {
+      throw new Error(`${label} path changed before it was read`);
+    }
+    if (!pathAtOpen.isFile() || pathAtOpen.isSymbolicLink() ||
+        fileIdentity(pathAtOpen) !== fileIdentity(pathBeforeOpen)) {
+      throw new Error(`${label} path changed before it was read`);
+    }
+    if (expectedFileIdentity && fileIdentity(pathAtOpen) !== fileIdentity(expectedFileIdentity)) {
+      throw new Error(`${label} changed before it was read`);
+    }
+
     try {
       handle = await open(
         filePath,
@@ -30,7 +68,9 @@ export async function readBoundedRegularFileNoFollow(
     }
 
     const opened = await handle.stat();
-    if (!opened.isFile()) throw new Error(`${label} must be a regular file, not a symbolic link`);
+    if (!opened.isFile() || fileIdentity(opened) !== fileIdentity(pathAtOpen)) {
+      throw new Error(`${label} path changed before it was read`);
+    }
     if (expectedFileIdentity && fileIdentity(opened) !== fileIdentity(expectedFileIdentity)) {
       throw new Error(`${label} changed before it was read`);
     }
@@ -46,10 +86,12 @@ export async function readBoundedRegularFileNoFollow(
     }
 
     const afterRead = await handle.stat();
+    const canonicalPathAfterRead = await resolveRealPathWithoutLinks(filePath).catch(() => undefined);
     const pathAfterRead = await lstat(filePath).catch(() => undefined);
     if (bytesRead !== opened.size || bytesRead > maxBytes ||
         fileIdentity(afterRead) !== expectedIdentity || !pathAfterRead?.isFile() ||
-        pathAfterRead.isSymbolicLink() || fileIdentity(pathAfterRead) !== expectedIdentity) {
+        pathAfterRead.isSymbolicLink() || fileIdentity(pathAfterRead) !== expectedIdentity ||
+        canonicalPathAfterRead !== canonicalPathBefore) {
       throw new Error(`${label} changed while it was being read`);
     }
 

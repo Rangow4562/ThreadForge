@@ -863,6 +863,7 @@ func TestDeriveEvaluationMetricsRejectsUnmatchedOrRawTrialData(t *testing.T) {
 
 func TestNoiseFloorBootstrapIsSeededAndCapturesRunVariation(t *testing.T) {
 	trials := fixtureTrials(t, "beacon")
+	trials.NoiseCalibration = NoiseCalibration{Method: noiseCalibrationMethod, Seed: 17, BootstrapResamples: 200, ConfidenceLevel: 0.95}
 	for runIndex := range trials.BaselineRuns {
 		for taskIndex := range trials.BaselineRuns[runIndex].Tasks {
 			outcome := &trials.BaselineRuns[runIndex].Tasks[taskIndex]
@@ -1462,7 +1463,7 @@ func fixtureTrials(t *testing.T, domain string) EvaluationTrials {
 		SchemaVersion: EvaluationTrialsSchemaVersion, Domain: domain, LegacyVersion: "pinned-legacy",
 		LegacyCommit: strings.Repeat("a", 40), DatasetSHA256: strings.Repeat("d", 64), HeldOut: true,
 		Evaluator:        Evaluator{ID: "fixture-evaluator", Version: "1.0.0", SHA256: strings.Repeat("e", 64)},
-		NoiseCalibration: NoiseCalibration{Method: noiseCalibrationMethod, Seed: 17, BootstrapResamples: 200, ConfidenceLevel: 0.95},
+		NoiseCalibration: NoiseCalibration{Method: exactRunLabelCalibrationMethod, ConfidenceLevel: 0.95},
 	}
 	for runIndex := 0; runIndex < minimumBaselineRuns; runIndex++ {
 		run := EvaluationRun{RunID: testDigest(fmt.Sprintf("baseline-%s-%d", domain, runIndex))}

@@ -33,6 +33,7 @@ func TestVerifySnapshotReportsExactIndependentCopyWithoutPathsOrContent(t *testi
 		report.CurrentSourceFingerprint != report.SourceFingerprint ||
 		report.SnapshotSHA256 == "" || report.SourceTreeSHA256 != report.BackupTreeSHA256 ||
 		report.SourceFiles != 2 || report.BackupFiles != 2 || report.DifferentFiles != 0 ||
+		report.SourceDirectories == 0 || report.SourceDirectories != report.BackupDirectories || report.DifferentDirectories != 0 ||
 		report.SnapshotSourceMismatches != 0 || report.SharedFiles != 0 {
 		t.Fatalf("identical independent backup was not verified: %#v", report)
 	}
@@ -57,16 +58,39 @@ func TestValidateBoundsExpandedWholeTreeFileCount(t *testing.T) {
 		SnapshotSHA256: digest, SourceTreeSHA256: digest, BackupTreeSHA256: digest,
 		// The supplied clean Beacon checkout currently contains 18,237 regular
 		// files, including unrelated repository metadata retained in the backup.
-		SourceFiles: 18237, BackupFiles: 18237, SourceBytes: 1, BackupBytes: 1, Status: "verified",
+		SourceFiles: 18237, BackupFiles: 18237, SourceDirectories: 12, BackupDirectories: 12,
+		SourceBytes: 1, BackupBytes: 1, Status: "verified",
 	}
 	if err := Validate(report); err != nil {
 		t.Fatalf("valid full-repository backup receipt exceeded its file bound: %v", err)
+	}
+	legacyFileOnly := report
+	legacyFileOnly.SchemaVersion = "threadforge.migration-source-backup-verification.v1"
+	if err := Validate(legacyFileOnly); err == nil {
+		t.Fatal("file-only v1 receipt was accepted as directory-complete backup evidence")
 	}
 
 	report.SourceFiles = maxFiles + 1
 	report.BackupFiles = maxFiles + 1
 	if err := Validate(report); err == nil {
 		t.Fatal("backup receipt beyond the bounded whole-tree file limit was accepted")
+	}
+
+	largeMismatch := Report{
+		SchemaVersion: SchemaVersion, Product: string(migrate.Beacon),
+		SourceFingerprint: digest, CurrentSourceFingerprint: digest,
+		SnapshotSHA256: digest, SourceTreeSHA256: digest, BackupTreeSHA256: strings.Repeat("b", 64),
+		SourceFiles: maxFiles, BackupFiles: maxFiles,
+		SourceDirectories: maxEntries, BackupDirectories: maxEntries,
+		DifferentFiles: maxDifferentFiles, DifferentDirectories: maxDifferentDirs,
+		Status: "mismatch",
+	}
+	if err := Validate(largeMismatch); err != nil {
+		t.Fatalf("valid disjoint-tree mismatch exceeded report bounds: %v", err)
+	}
+	largeMismatch.DifferentDirectories++
+	if err := Validate(largeMismatch); err == nil {
+		t.Fatal("directory difference count above the combined tree bound was accepted")
 	}
 }
 
@@ -101,9 +125,55 @@ func TestVerifySnapshotStreamsLargeUnimportedGitMetadataFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	if report.Status != "verified" || report.SourceFiles != 2 || report.BackupFiles != 2 ||
+		report.SourceDirectories != report.BackupDirectories || report.DifferentDirectories != 0 ||
 		report.SourceBytes != report.BackupBytes || report.SourceBytes <= largePackBytes ||
 		report.DifferentFiles != 0 || report.SnapshotSourceMismatches != 0 || report.SharedFiles != 0 {
 		t.Fatalf("large unrelated Git metadata prevented exact backup verification: %#v", report)
+	}
+}
+
+func TestVerifySnapshotDetectsMissingEmptyDirectory(t *testing.T) {
+	sourceRoot, backupRoot := backupFixture(t)
+	writeBackupFixtureFile(t, filepath.Join(sourceRoot, ".beacon", "endpoint", "logs", "runtime.jsonl"), validBeaconEventLog(t, "directory fixture"))
+	emptyDirectory := filepath.Join(sourceRoot, "empty-state-directory")
+	if err := os.Mkdir(emptyDirectory, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	copyBackupFixtureTree(t, sourceRoot, backupRoot)
+	manifestPath := createBackupFixtureSnapshot(t, sourceRoot)
+	if err := os.Remove(filepath.Join(backupRoot, "empty-state-directory")); err != nil {
+		t.Fatal(err)
+	}
+
+	report, err := VerifySnapshot(manifestPath, backupRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Status != "mismatch" || report.DifferentFiles != 0 || report.DifferentDirectories != 1 ||
+		report.SourceTreeSHA256 == report.BackupTreeSHA256 {
+		t.Fatalf("backup missing an empty source directory was accepted: %#v", report)
+	}
+}
+
+func TestVerifySnapshotDetectsDirectoryPermissionMismatch(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows chmod does not provide portable directory permission-bit fixtures")
+	}
+	sourceRoot, backupRoot := backupFixture(t)
+	writeBackupFixtureFile(t, filepath.Join(sourceRoot, ".beacon", "endpoint", "logs", "runtime.jsonl"), validBeaconEventLog(t, "directory mode fixture"))
+	copyBackupFixtureTree(t, sourceRoot, backupRoot)
+	manifestPath := createBackupFixtureSnapshot(t, sourceRoot)
+	backupDirectory := filepath.Join(backupRoot, ".beacon")
+	if err := os.Chmod(backupDirectory, 0o750); err != nil {
+		t.Fatal(err)
+	}
+
+	report, err := VerifySnapshot(manifestPath, backupRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Status != "mismatch" || report.DifferentFiles != 0 || report.DifferentDirectories != 1 {
+		t.Fatalf("backup directory permission mismatch was accepted: %#v", report)
 	}
 }
 

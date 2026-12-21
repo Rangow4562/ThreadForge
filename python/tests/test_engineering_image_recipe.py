@@ -20,17 +20,27 @@ IMAGE_ROOT = REPOSITORY_ROOT / "containers" / "engineering"
 SHA256 = "a" * 64
 
 
-def _docker_save_archive(path: Path, *, tag: str, legacy: bool = False) -> str:
-    layer = b"layer data"
+def _docker_save_archive(
+    path: Path,
+    *,
+    tag: str,
+    legacy: bool = False,
+    layer_data: bytes = b"layer data",
+    diff_id_data: bytes | None = None,
+) -> str:
+    expected_diff_id_data = layer_data if diff_id_data is None else diff_id_data
     config = {
         "architecture": "amd64",
         "os": "linux",
         "config": {"User": "65532:65532"},
-        "rootfs": {"type": "layers", "diff_ids": [f"sha256:{hashlib.sha256(layer).hexdigest()}"]},
+        "rootfs": {
+            "type": "layers",
+            "diff_ids": [f"sha256:{hashlib.sha256(expected_diff_id_data).hexdigest()}"],
+        },
     }
     config_bytes = json.dumps(config, separators=(",", ":")).encode()
     digest = hashlib.sha256(config_bytes).hexdigest()
-    layer_digest = hashlib.sha256(layer).hexdigest()
+    layer_digest = hashlib.sha256(layer_data).hexdigest()
     config_name = f"{digest}.json" if legacy else f"blobs/sha256/{digest}"
     layer_name = "layer.tar" if legacy else f"blobs/sha256/{layer_digest}"
     manifest = [{"Config": config_name, "RepoTags": [tag], "Layers": [layer_name]}]
@@ -45,7 +55,7 @@ def _docker_save_archive(path: Path, *, tag: str, legacy: bool = False) -> str:
         for name, data in {
             "manifest.json": json.dumps(manifest).encode(),
             config_name: config_bytes,
-            layer_name: layer,
+            layer_name: layer_data,
         }.items():
             info = tarfile.TarInfo(name)
             info.size = len(data)
@@ -242,6 +252,21 @@ def test_docker_archive_inspector_derives_config_digest_from_tagged_image(tmp_pa
     assert inspector.config_digest_from_archive(archive, expected_tag=expected_tag) == expected_digest
     with pytest.raises(inspector.DockerArchiveError, match="tag does not match"):
         inspector.config_digest_from_archive(archive, expected_tag="threadforge-engineering:other")
+
+
+def test_docker_archive_inspector_rejects_layer_bytes_not_bound_by_config(tmp_path):
+    inspector = _load_archive_inspector()
+    archive = tmp_path / "tampered-layer.docker.tar"
+    tag = "threadforge-engineering:tampered"
+    _docker_save_archive(
+        archive,
+        tag=tag,
+        layer_data=b"changed after image config creation",
+        diff_id_data=b"layer data",
+    )
+
+    with pytest.raises(inspector.DockerArchiveError, match="diff ID"):
+        inspector.config_digest_from_archive(archive, expected_tag=tag)
 
 
 def test_docker_archive_inspector_retains_legacy_digest_json_compatibility(tmp_path):

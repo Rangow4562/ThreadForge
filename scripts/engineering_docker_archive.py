@@ -68,8 +68,25 @@ def _read_member(archive: tarfile.TarFile, member: tarfile.TarInfo, *, limit: in
     return data
 
 
+def _sha256_member(archive: tarfile.TarFile, member: tarfile.TarInfo) -> str:
+    if not member.isfile() or member.size < 0:
+        raise DockerArchiveError("Docker archive layer is not a regular file")
+    stream = archive.extractfile(member)
+    if stream is None:
+        raise DockerArchiveError("Docker archive layer cannot be read")
+    digest = hashlib.sha256()
+    remaining = member.size
+    while remaining:
+        chunk = stream.read(min(1024 * 1024, remaining))
+        if not chunk:
+            raise DockerArchiveError("Docker archive layer size is inconsistent")
+        digest.update(chunk)
+        remaining -= len(chunk)
+    return digest.hexdigest()
+
+
 def config_digest_from_archive(archive_path: Path, *, expected_tag: str) -> str:
-    """Return the SHA-256 of the exact config JSON referenced by manifest.json."""
+    """Validate archive layer DiffIDs and return the referenced config SHA-256."""
     if not IMAGE_TAG_RE.fullmatch(expected_tag):
         raise DockerArchiveError("expected Docker image tag is invalid")
     flag = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
@@ -141,11 +158,28 @@ def config_digest_from_archive(archive_path: Path, *, expected_tag: str) -> str:
                 raise DockerArchiveError("Docker image config is invalid JSON") from error
             if not isinstance(config, dict) or config.get("os") != "linux" or config.get("architecture") != "amd64":
                 raise DockerArchiveError("Docker image config is not linux/amd64")
-            for layer in layers:
-                if not isinstance(layer, str) or _safe_archive_path(layer) not in members:
+            rootfs = config.get("rootfs")
+            diff_ids = rootfs.get("diff_ids") if isinstance(rootfs, dict) else None
+            if (
+                not isinstance(rootfs, dict)
+                or rootfs.get("type") != "layers"
+                or not isinstance(diff_ids, list)
+                or len(diff_ids) != len(layers)
+            ):
+                raise DockerArchiveError("Docker image config has an invalid layer diff ID inventory")
+            for layer, diff_id in zip(layers, diff_ids):
+                if not isinstance(layer, str):
+                    raise DockerArchiveError("Docker archive manifest has an invalid layer path")
+                layer_name = _safe_archive_path(layer)
+                layer_member = members.get(layer_name)
+                if layer_member is None:
                     raise DockerArchiveError("Docker archive manifest references a missing layer")
-                if not members[_safe_archive_path(layer)].isfile():
+                if not layer_member.isfile():
                     raise DockerArchiveError("Docker archive layer is not a regular file")
+                if not isinstance(diff_id, str) or not re.fullmatch(r"sha256:[0-9a-f]{64}", diff_id):
+                    raise DockerArchiveError("Docker image config has an invalid layer diff ID")
+                if f"sha256:{_sha256_member(archive, layer_member)}" != diff_id:
+                    raise DockerArchiveError("Docker archive layer bytes do not match the image config diff ID")
     except (OSError, tarfile.TarError) as error:
         raise DockerArchiveError("Docker archive is malformed or unreadable") from error
     return f"sha256:{digest}"

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"math/bits"
 	"sort"
 	"strings"
 
@@ -109,6 +110,9 @@ func ReadEvaluationTrialsArtifact(evidenceRoot string, evidence Evidence) (Evalu
 // It validates artifact/report consistency only; it does not verify that any
 // benchmark was actually executed.
 func ValidateEvaluationTrialBinding(evaluation Evaluation, trials EvaluationTrials) (EvaluationMetrics, error) {
+	if trials.NoiseCalibration.Method != exactRunLabelCalibrationMethod {
+		return EvaluationMetrics{}, errors.New("cutover evaluation requires exact whole-run label calibration; bootstrap methods are diagnostic only")
+	}
 	metrics, err := DeriveEvaluationMetrics(trials)
 	if err != nil {
 		return metrics, err
@@ -136,8 +140,9 @@ func ValidateEvaluationTrialBinding(evaluation Evaluation, trials EvaluationTria
 // DeriveEvaluationMetrics validates the task/run artifact and derives every
 // acceptance metric. Baseline/candidate runs are ordered; a repeated failure is
 // the same task and failure-signature digest recurring after its first occurrence
-// in that treatment's run sequence. The noise floor is the configured quantile
-// of a paired task bootstrap with independent baseline-run resampling.
+// in that treatment's run sequence. Bootstrap methods remain available for
+// diagnostic reproduction; cutover binding requires the exact whole-run label
+// randomization method.
 func DeriveEvaluationMetrics(trials EvaluationTrials) (EvaluationMetrics, error) {
 	var metrics EvaluationMetrics
 	if trials.SchemaVersion != EvaluationTrialsSchemaVersion || strings.TrimSpace(trials.Domain) == "" || len(trials.Domain) > 128 {
@@ -156,12 +161,16 @@ func DeriveEvaluationMetrics(trials EvaluationTrials) (EvaluationMetrics, error)
 		!digestRE.MatchString(trials.Evaluator.SHA256) {
 		return metrics, errors.New("evaluator identity and digest are required")
 	}
-	if !validNoiseCalibrationMethod(trials.NoiseCalibration.Method) ||
-		trials.NoiseCalibration.BootstrapResamples < minimumBootstrapResamples ||
-		trials.NoiseCalibration.BootstrapResamples > maximumBootstrapResamples ||
-		!positiveFinite(trials.NoiseCalibration.ConfidenceLevel) ||
+	if !validNoiseCalibrationMethod(trials.NoiseCalibration.Method) || !positiveFinite(trials.NoiseCalibration.ConfidenceLevel) ||
 		trials.NoiseCalibration.ConfidenceLevel < 0.95 || trials.NoiseCalibration.ConfidenceLevel > 0.99 {
-		return metrics, errors.New("noise calibration must use paired task/run bootstrap, 100..10000 resamples, and confidence 0.95..0.99")
+		return metrics, errors.New("noise calibration method or confidence level is invalid")
+	}
+	if trials.NoiseCalibration.Method == exactRunLabelCalibrationMethod {
+		if trials.NoiseCalibration.Seed != 0 || trials.NoiseCalibration.BootstrapResamples != 0 {
+			return metrics, errors.New("exact whole-run label calibration requires seed=0 and bootstrap_resamples=0")
+		}
+	} else if trials.NoiseCalibration.BootstrapResamples < minimumBootstrapResamples || trials.NoiseCalibration.BootstrapResamples > maximumBootstrapResamples {
+		return metrics, errors.New("bootstrap calibration requires 100..10000 resamples")
 	}
 	if len(trials.BaselineRuns) != minimumBaselineRuns || len(trials.CandidateRuns) < minimumCandidateRuns || len(trials.CandidateRuns) > maximumCandidateRuns {
 		return metrics, fmt.Errorf("requires exactly %d baseline runs and %d..%d candidate runs", minimumBaselineRuns, minimumCandidateRuns, maximumCandidateRuns)
@@ -173,11 +182,16 @@ func DeriveEvaluationMetrics(trials EvaluationTrials) (EvaluationMetrics, error)
 	if taskCount < 1 || taskCount > maximumEvaluationTasks {
 		return metrics, fmt.Errorf("task count must be within 1..%d", maximumEvaluationTasks)
 	}
-	if int64(taskCount)*int64(trials.NoiseCalibration.BootstrapResamples) > maximumBootstrapWork {
-		return metrics, errors.New("task_count * bootstrap_resamples exceeds 1500000")
-	}
 	if _, err := validateRunGroup(trials.CandidateRuns, trials.BaselineRuns, "candidate"); err != nil {
 		return metrics, err
+	}
+	if trials.NoiseCalibration.Method == exactRunLabelCalibrationMethod {
+		assignmentCount := exactRunLabelAssignmentCount(len(trials.BaselineRuns)+len(trials.CandidateRuns), len(trials.BaselineRuns))
+		if int64(taskCount)*assignmentCount > maximumExactPermutationWork {
+			return metrics, fmt.Errorf("task_count * exact_run_label_assignments exceeds %d", maximumExactPermutationWork)
+		}
+	} else if int64(taskCount)*int64(trials.NoiseCalibration.BootstrapResamples) > maximumBootstrapWork {
+		return metrics, errors.New("task_count * bootstrap_resamples exceeds 1500000")
 	}
 	baselineRepeat, baselineSuccess, baselineCost, baselineTokens, err := summarizeRuns(trials.BaselineRuns, taskCount)
 	if err != nil {
@@ -190,10 +204,16 @@ func DeriveEvaluationMetrics(trials EvaluationTrials) (EvaluationMetrics, error)
 	if baselineCost <= 0 || baselineTokens <= 0 {
 		return metrics, errors.New("baseline measured cost and token totals must be positive")
 	}
+	var noiseFloor float64
+	if trials.NoiseCalibration.Method == exactRunLabelCalibrationMethod {
+		noiseFloor = exactRunLabelNoiseFloor(trials.BaselineRuns, trials.CandidateRuns, taskCount, trials.NoiseCalibration.ConfidenceLevel)
+	} else {
+		noiseFloor = pairedBootstrapNoiseFloor(trials.BaselineRuns, taskCount, len(trials.CandidateRuns), trials.NoiseCalibration)
+	}
 	metrics = EvaluationMetrics{
 		TaskCount: taskCount, TaskSetSHA256: taskSetDigest(trials.BaselineRuns[0].Tasks), BaselineRuns: len(trials.BaselineRuns), CandidateRuns: len(trials.CandidateRuns),
 		BaselineRepeatFailureRate: baselineRepeat, CandidateRepeatFailureRate: candidateRepeat,
-		NoiseFloor:              pairedBootstrapNoiseFloor(trials.BaselineRuns, taskCount, len(trials.CandidateRuns), trials.NoiseCalibration),
+		NoiseFloor:              noiseFloor,
 		BaselineTaskSuccessRate: baselineSuccess, CandidateTaskSuccessRate: candidateSuccess,
 		BaselineCostUSD: baselineCost, CandidateCostUSD: candidateCost,
 		BaselineTokens: baselineTokens, CandidateTokens: candidateTokens,
@@ -328,11 +348,13 @@ func summarizeRuns(runs []EvaluationRun, taskCount int) (float64, float64, float
 }
 
 const (
-	legacyNoiseCalibrationMethod       = "paired_task_and_independent_run_bootstrap_null"
-	noiseCalibrationMethod             = "paired_task_and_independent_run_bootstrap_null_v2"
-	minimumBootstrapResamples          = 100
-	maximumBootstrapResamples          = 10000
-	maximumBootstrapWork         int64 = 1500000
+	legacyNoiseCalibrationMethod         = "paired_task_and_independent_run_bootstrap_null"
+	noiseCalibrationMethod               = "paired_task_and_independent_run_bootstrap_null_v2"
+	exactRunLabelCalibrationMethod       = "paired_task_and_exact_run_label_permutation_v3"
+	minimumBootstrapResamples            = 100
+	maximumBootstrapResamples            = 10000
+	maximumBootstrapWork           int64 = 1500000
+	maximumExactPermutationWork    int64 = 15000000
 )
 
 func pairedBootstrapNoiseFloor(runs []EvaluationRun, taskCount, comparisonRuns int, calibration NoiseCalibration) float64 {
@@ -367,7 +389,101 @@ func pairedBootstrapNoiseFloor(runs []EvaluationRun, taskCount, comparisonRuns i
 }
 
 func validNoiseCalibrationMethod(method string) bool {
-	return method == legacyNoiseCalibrationMethod || method == noiseCalibrationMethod
+	return method == legacyNoiseCalibrationMethod || method == noiseCalibrationMethod || method == exactRunLabelCalibrationMethod
+}
+
+func exactRunLabelAssignmentCount(runCount, baselineRunCount int) int64 {
+	if baselineRunCount < 0 || baselineRunCount > runCount {
+		return 0
+	}
+	k := baselineRunCount
+	if runCount-k < k {
+		k = runCount - k
+	}
+	count := int64(1)
+	for i := 1; i <= k; i++ {
+		count = count * int64(runCount-k+i) / int64(i)
+	}
+	return count
+}
+
+// exactRunLabelNoiseFloor enumerates every allocation of the pooled runs into
+// the fixed-size baseline and candidate groups. It preserves each whole run,
+// including shared within-run task shocks, and returns the configured quantile
+// of the absolute repeat-rate difference under the exchangeable-label null.
+func exactRunLabelNoiseFloor(baseline, candidate []EvaluationRun, taskCount int, confidence float64) float64 {
+	runs := make([]EvaluationRun, 0, len(baseline)+len(candidate))
+	runs = append(runs, baseline...)
+	runs = append(runs, candidate...)
+	runCount := len(runs)
+	baselineRunCount := len(baseline)
+	allRunsMask := uint16((uint32(1) << uint(runCount)) - 1)
+
+	taskIndexes := make(map[string]int, taskCount)
+	for taskIndex, outcome := range baseline[0].Tasks {
+		taskIndexes[outcome.TaskSHA256] = taskIndex
+	}
+	failureCodes := make([][]uint8, taskCount)
+	failureIDs := make([]map[string]uint8, taskCount)
+	for taskIndex := range failureCodes {
+		failureCodes[taskIndex] = make([]uint8, runCount)
+	}
+	for runIndex, run := range runs {
+		for _, outcome := range run.Tasks {
+			if outcome.Success {
+				continue
+			}
+			taskIndex := taskIndexes[outcome.TaskSHA256]
+			if failureIDs[taskIndex] == nil {
+				failureIDs[taskIndex] = make(map[string]uint8, runCount)
+			}
+			code, exists := failureIDs[taskIndex][outcome.FailureSignatureSHA256]
+			if !exists {
+				code = uint8(len(failureIDs[taskIndex]) + 1)
+				failureIDs[taskIndex][outcome.FailureSignatureSHA256] = code
+			}
+			failureCodes[taskIndex][runIndex] = code
+		}
+	}
+
+	assignmentCount := int(exactRunLabelAssignmentCount(runCount, baselineRunCount))
+	differences := make([]float64, 0, assignmentCount)
+	for mask := uint32(0); mask <= uint32(allRunsMask); mask++ {
+		baselineMask := uint16(mask)
+		if bits.OnesCount16(baselineMask) != baselineRunCount {
+			continue
+		}
+		candidateMask := allRunsMask ^ baselineMask
+		var baselineRepeats, candidateRepeats int64
+		for _, codes := range failureCodes {
+			var seenBaseline, seenCandidate uint32
+			for runIndex, code := range codes {
+				if code == 0 {
+					continue
+				}
+				failureBit := uint32(1) << code
+				if baselineMask&(uint16(1)<<uint(runIndex)) != 0 {
+					if seenBaseline&failureBit != 0 {
+						baselineRepeats++
+					} else {
+						seenBaseline |= failureBit
+					}
+				} else if candidateMask&(uint16(1)<<uint(runIndex)) != 0 {
+					if seenCandidate&failureBit != 0 {
+						candidateRepeats++
+					} else {
+						seenCandidate |= failureBit
+					}
+				}
+			}
+		}
+		baselineRate := float64(baselineRepeats) / float64(taskCount*(baselineRunCount-1))
+		candidateRate := float64(candidateRepeats) / float64(taskCount*(len(candidate)-1))
+		differences = append(differences, math.Abs(baselineRate-candidateRate))
+	}
+	sort.Float64s(differences)
+	index := int(math.Ceil(confidence*float64(len(differences)))) - 1
+	return differences[index]
 }
 
 func sampledRepeatRate(runs []EvaluationRun, sampledRuns, sampledTasks []int) float64 {

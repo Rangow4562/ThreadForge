@@ -33,11 +33,27 @@
       "type": "object", "additionalProperties": false,
       "required": ["method", "seed", "bootstrap_resamples", "confidence_level"],
       "properties": {
-        "method": { "enum": ["paired_task_and_independent_run_bootstrap_null", "paired_task_and_independent_run_bootstrap_null_v2"] },
+        "method": { "enum": ["paired_task_and_independent_run_bootstrap_null", "paired_task_and_independent_run_bootstrap_null_v2", "paired_task_and_exact_run_label_permutation_v3"] },
         "seed": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
-        "bootstrap_resamples": { "type": "integer", "minimum": 100, "maximum": 10000 },
+        "bootstrap_resamples": { "type": "integer", "minimum": 0, "maximum": 10000 },
         "confidence_level": { "type": "number", "minimum": 0.95, "maximum": 0.99 }
-      }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": { "method": { "enum": ["paired_task_and_independent_run_bootstrap_null", "paired_task_and_independent_run_bootstrap_null_v2"] } },
+            "required": ["method"]
+          },
+          "then": { "properties": { "bootstrap_resamples": { "minimum": 100 } } }
+        },
+        {
+          "if": {
+            "properties": { "method": { "const": "paired_task_and_exact_run_label_permutation_v3" } },
+            "required": ["method"]
+          },
+          "then": { "properties": { "seed": { "const": 0 }, "bootstrap_resamples": { "const": 0 } } }
+        }
+      ]
     },
     "run": {
       "type": "object", "additionalProperties": false,

@@ -3118,10 +3118,34 @@ def test_cutover_evaluation_trials_are_typed_digest_only_and_run_bounded():
     }
     validator.validate(artifact)
 
+    exact_method = json.loads(json.dumps(artifact))
+    exact_method["noise_calibration"] = {
+        "method": "paired_task_and_exact_run_label_permutation_v3",
+        "seed": 0,
+        "bootstrap_resamples": 0,
+        "confidence_level": 0.95,
+    }
+    validator.validate(exact_method)
+
+    exact_with_bootstrap_fields = json.loads(json.dumps(exact_method))
+    exact_with_bootstrap_fields["noise_calibration"]["bootstrap_resamples"] = 100
+    with pytest.raises(ValidationError):
+        validator.validate(exact_with_bootstrap_fields)
+
+    exact_with_seed = json.loads(json.dumps(exact_method))
+    exact_with_seed["noise_calibration"]["seed"] = 1
+    with pytest.raises(ValidationError):
+        validator.validate(exact_with_seed)
+
     # Existing v1 trial artifacts retain their original equal-sized run bootstrap method.
     legacy_method = json.loads(json.dumps(artifact))
     legacy_method["noise_calibration"]["method"] = "paired_task_and_independent_run_bootstrap_null"
     validator.validate(legacy_method)
+
+    missing_legacy_seed = json.loads(json.dumps(legacy_method))
+    del missing_legacy_seed["noise_calibration"]["seed"]
+    with pytest.raises(ValidationError):
+        validator.validate(missing_legacy_seed)
 
     raw_task = json.loads(json.dumps(artifact))
     raw_task["baseline_runs"][0]["tasks"][0]["prompt"] = "must not be stored"

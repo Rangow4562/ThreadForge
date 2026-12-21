@@ -210,6 +210,69 @@ func TestExactRunLabelNoiseFloorControlsExchangeableRunAssignments(t *testing.T)
 	}
 }
 
+func TestExactRunLabelNoiseFloorMatchesBruteForceReference(t *testing.T) {
+	const taskCount = 19
+	for _, candidateRuns := range []int{minimumCandidateRuns, maximumCandidateRuns} {
+		for _, confidence := range []float64{0.95, 0.975, 0.99} {
+			t.Run(fmt.Sprintf("%d-candidate-runs/confidence-%.3f", candidateRuns, confidence), func(t *testing.T) {
+				rng := splitMix64{state: 0x243f6a8885a308d3 + uint64(candidateRuns)}
+				baseline, candidate := simulatedEvaluationRuns(&rng, taskCount, candidateRuns, 0.07, 0.83, 0.35, 0.12)
+
+				// Task order is not part of the contract. The optimized implementation
+				// must join outcomes by digest rather than positional index.
+				for runIndex := range baseline {
+					if runIndex%2 == 1 {
+						reverseTaskOutcomes(baseline[runIndex].Tasks)
+					}
+				}
+				for runIndex := range candidate {
+					if runIndex%2 == 0 {
+						reverseTaskOutcomes(candidate[runIndex].Tasks)
+					}
+				}
+
+				got := exactRunLabelNoiseFloor(baseline, candidate, taskCount, confidence)
+				want := referenceExactRunLabelNoiseFloor(baseline, candidate, confidence)
+				if got != want {
+					t.Fatalf("optimized exact noise floor %.12f differs from exhaustive reference %.12f", got, want)
+				}
+			})
+		}
+	}
+}
+
+func reverseTaskOutcomes(tasks []TaskOutcome) {
+	for left, right := 0, len(tasks)-1; left < right; left, right = left+1, right-1 {
+		tasks[left], tasks[right] = tasks[right], tasks[left]
+	}
+}
+
+func referenceExactRunLabelNoiseFloor(baseline, candidate []EvaluationRun, confidence float64) float64 {
+	pooled := append(append(make([]EvaluationRun, 0, len(baseline)+len(candidate)), baseline...), candidate...)
+	differences := make([]float64, 0, exactRunLabelAssignmentCount(len(pooled), len(baseline)))
+	visitCombinations(len(pooled), len(baseline), func(baselineIndexes []int) {
+		isBaseline := make([]bool, len(pooled))
+		for _, index := range baselineIndexes {
+			isBaseline[index] = true
+		}
+		permutedBaseline := make([]EvaluationRun, 0, len(baseline))
+		permutedCandidate := make([]EvaluationRun, 0, len(candidate))
+		for index, run := range pooled {
+			if isBaseline[index] {
+				permutedBaseline = append(permutedBaseline, run)
+			} else {
+				permutedCandidate = append(permutedCandidate, run)
+			}
+		}
+		differences = append(differences, math.Abs(
+			referenceRepeatFailureRate(permutedBaseline)-referenceRepeatFailureRate(permutedCandidate),
+		))
+	})
+	sort.Float64s(differences)
+	index := int(math.Ceil(confidence*float64(len(differences)))) - 1
+	return differences[index]
+}
+
 func TestExactRunLabelCalibrationDetectsLargeRepeatFailureReduction(t *testing.T) {
 	const (
 		simulations        = 60
@@ -333,17 +396,21 @@ func referenceRepeatFailureRate(runs []EvaluationRun) float64 {
 		return 0
 	}
 	repeats := 0
-	for taskIndex := range runs[0].Tasks {
-		seen := make(map[string]struct{}, len(runs))
-		for _, run := range runs {
-			outcome := run.Tasks[taskIndex]
+	seen := make(map[string]map[string]struct{}, len(runs[0].Tasks))
+	for _, run := range runs {
+		for _, outcome := range run.Tasks {
 			if outcome.Success {
 				continue
 			}
-			if _, exists := seen[outcome.FailureSignatureSHA256]; exists {
+			failures := seen[outcome.TaskSHA256]
+			if failures == nil {
+				failures = make(map[string]struct{}, len(runs))
+				seen[outcome.TaskSHA256] = failures
+			}
+			if _, exists := failures[outcome.FailureSignatureSHA256]; exists {
 				repeats++
 			} else {
-				seen[outcome.FailureSignatureSHA256] = struct{}{}
+				failures[outcome.FailureSignatureSHA256] = struct{}{}
 			}
 		}
 	}

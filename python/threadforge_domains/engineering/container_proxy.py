@@ -84,6 +84,10 @@ def _child_environment(
         "OPENAI_API_BASE": proxy_url,
         "OPENAI_BASE_URL": proxy_url,
         "OPENAI_API_KEY": "threadforge-container-no-secret",
+        # LiteLLM's default cost-map refresh is networked. Keep the runtime
+        # self-contained even though this environment is rebuilt from an
+        # allowlist and the base image already sets the same variable.
+        "LITELLM_LOCAL_MODEL_COST_MAP": "True",
         "THREADFORGE_MODEL_PROXY_URL": proxy_url,
         "THREADFORGE_MCP_GATEWAY_URL": gateway_url,
     })

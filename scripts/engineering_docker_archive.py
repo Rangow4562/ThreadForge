@@ -4,12 +4,14 @@
 from __future__ import annotations
 
 import argparse
+import gzip
 import hashlib
 import json
 import re
 import stat
 import sys
 import tarfile
+import zlib
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -85,6 +87,39 @@ def _sha256_member(archive: tarfile.TarFile, member: tarfile.TarInfo) -> str:
     return digest.hexdigest()
 
 
+def _sha256_gzip_member(
+    archive: tarfile.TarFile,
+    member: tarfile.TarInfo,
+    *,
+    limit: int,
+) -> tuple[str, int]:
+    if not member.isfile() or member.size < 0:
+        raise DockerArchiveError("Docker archive layer is not a regular file")
+    stream = archive.extractfile(member)
+    if stream is None:
+        raise DockerArchiveError("Docker archive layer cannot be read")
+    digest = hashlib.sha256()
+    expanded = 0
+    try:
+        with gzip.GzipFile(fileobj=stream, mode="rb") as decoded:
+            while True:
+                chunk = decoded.read(min(1024 * 1024, limit - expanded + 1))
+                if not chunk:
+                    break
+                expanded += len(chunk)
+                if expanded > limit:
+                    raise DockerArchiveError("Docker archive layers exceed the expanded-size bound")
+                digest.update(chunk)
+    except (OSError, EOFError, zlib.error) as error:
+        raise DockerArchiveError("Docker archive gzip layer is malformed") from error
+    return digest.hexdigest(), expanded
+
+
+def _member_starts_with_gzip(archive: tarfile.TarFile, member: tarfile.TarInfo) -> bool:
+    stream = archive.extractfile(member)
+    return stream is not None and stream.read(2) == b"\x1f\x8b"
+
+
 def config_digest_from_archive(archive_path: Path, *, expected_tag: str) -> str:
     """Validate archive layer DiffIDs and return the referenced config SHA-256."""
     if not IMAGE_TAG_RE.fullmatch(expected_tag):
@@ -145,8 +180,8 @@ def config_digest_from_archive(archive_path: Path, *, expected_tag: str) -> str:
             if config_member is None:
                 raise DockerArchiveError("Docker archive config is missing")
             config_bytes = _read_member(archive, config_member, limit=MAX_CONFIG_BYTES)
-            digest = hashlib.sha256(config_bytes).hexdigest()
-            if PurePosixPath(config_name).name not in {digest, f"{digest}.json"}:
+            config_digest = hashlib.sha256(config_bytes).hexdigest()
+            if PurePosixPath(config_name).name not in {config_digest, f"{config_digest}.json"}:
                 raise DockerArchiveError("Docker archive config filename does not match its bytes")
             try:
                 config = json.loads(
@@ -167,7 +202,8 @@ def config_digest_from_archive(archive_path: Path, *, expected_tag: str) -> str:
                 or len(diff_ids) != len(layers)
             ):
                 raise DockerArchiveError("Docker image config has an invalid layer diff ID inventory")
-            for layer, diff_id in zip(layers, diff_ids):
+            expanded_layer_bytes = 0
+            for index, (layer, diff_id) in enumerate(zip(layers, diff_ids)):
                 if not isinstance(layer, str):
                     raise DockerArchiveError("Docker archive manifest has an invalid layer path")
                 layer_name = _safe_archive_path(layer)
@@ -178,11 +214,35 @@ def config_digest_from_archive(archive_path: Path, *, expected_tag: str) -> str:
                     raise DockerArchiveError("Docker archive layer is not a regular file")
                 if not isinstance(diff_id, str) or not re.fullmatch(r"sha256:[0-9a-f]{64}", diff_id):
                     raise DockerArchiveError("Docker image config has an invalid layer diff ID")
-                if f"sha256:{_sha256_member(archive, layer_member)}" != diff_id:
-                    raise DockerArchiveError("Docker archive layer bytes do not match the image config diff ID")
+                raw_digest = _sha256_member(archive, layer_member)
+                path_parts = PurePosixPath(layer_name).parts
+                if len(path_parts) >= 3 and path_parts[-3:-1] == ("blobs", "sha256"):
+                    if path_parts[-1] not in {raw_digest, diff_id.removeprefix("sha256:")}:
+                        raise DockerArchiveError("Docker archive layer bytes do not match their blob path digest")
+                if f"sha256:{raw_digest}" == diff_id:
+                    layer_expanded_bytes = layer_member.size
+                elif _member_starts_with_gzip(archive, layer_member):
+                    layer_digest, layer_expanded_bytes = _sha256_gzip_member(
+                        archive,
+                        layer_member,
+                        limit=MAX_ARCHIVE_EXPANDED_BYTES - expanded_layer_bytes,
+                    )
+                    if f"sha256:{layer_digest}" != diff_id:
+                        raise DockerArchiveError(
+                            f"Docker archive layer {index} gzip digest sha256:{layer_digest} "
+                            f"does not match image config diff ID {diff_id}"
+                        )
+                else:
+                    raise DockerArchiveError(
+                        f"Docker archive layer {index} digest sha256:{raw_digest} "
+                        f"does not match image config diff ID {diff_id}"
+                    )
+                expanded_layer_bytes += layer_expanded_bytes
+                if expanded_layer_bytes > MAX_ARCHIVE_EXPANDED_BYTES:
+                    raise DockerArchiveError("Docker archive layers exceed the expanded-size bound")
     except (OSError, tarfile.TarError) as error:
         raise DockerArchiveError("Docker archive is malformed or unreadable") from error
-    return f"sha256:{digest}"
+    return f"sha256:{config_digest}"
 
 
 def main(argv: list[str] | None = None) -> int:

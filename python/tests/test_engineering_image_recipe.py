@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import gzip
 import json
 import hashlib
 import importlib.util
@@ -27,8 +28,11 @@ def _docker_save_archive(
     legacy: bool = False,
     layer_data: bytes = b"layer data",
     diff_id_data: bytes | None = None,
+    stored_layer_data: bytes | None = None,
+    layer_path_digest: str | None = None,
 ) -> str:
     expected_diff_id_data = layer_data if diff_id_data is None else diff_id_data
+    archive_layer_data = layer_data if stored_layer_data is None else stored_layer_data
     config = {
         "architecture": "amd64",
         "os": "linux",
@@ -40,7 +44,7 @@ def _docker_save_archive(
     }
     config_bytes = json.dumps(config, separators=(",", ":")).encode()
     digest = hashlib.sha256(config_bytes).hexdigest()
-    layer_digest = hashlib.sha256(layer_data).hexdigest()
+    layer_digest = layer_path_digest or hashlib.sha256(archive_layer_data).hexdigest()
     config_name = f"{digest}.json" if legacy else f"blobs/sha256/{digest}"
     layer_name = "layer.tar" if legacy else f"blobs/sha256/{layer_digest}"
     manifest = [{"Config": config_name, "RepoTags": [tag], "Layers": [layer_name]}]
@@ -55,7 +59,7 @@ def _docker_save_archive(
         for name, data in {
             "manifest.json": json.dumps(manifest).encode(),
             config_name: config_bytes,
-            layer_name: layer_data,
+            layer_name: archive_layer_data,
         }.items():
             info = tarfile.TarInfo(name)
             info.size = len(data)
@@ -267,6 +271,28 @@ def test_docker_archive_inspector_rejects_layer_bytes_not_bound_by_config(tmp_pa
 
     with pytest.raises(inspector.DockerArchiveError, match="diff ID"):
         inspector.config_digest_from_archive(archive, expected_tag=tag)
+
+
+@pytest.mark.parametrize("path_digest_source", ["stored-bytes", "diff-id"])
+def test_docker_archive_inspector_validates_gzip_layer_diff_id(tmp_path, path_digest_source):
+    inspector = _load_archive_inspector()
+    archive = tmp_path / "gzip-layer.docker.tar"
+    tag = "threadforge-engineering:gzip"
+    layer_data = b"layer data"
+    layer_path_digest = (
+        hashlib.sha256(layer_data).hexdigest()
+        if path_digest_source == "diff-id"
+        else None
+    )
+    expected_digest = _docker_save_archive(
+        archive,
+        tag=tag,
+        layer_data=layer_data,
+        stored_layer_data=gzip.compress(layer_data, mtime=0),
+        layer_path_digest=layer_path_digest,
+    )
+
+    assert inspector.config_digest_from_archive(archive, expected_tag=tag) == expected_digest
 
 
 def test_docker_archive_inspector_retains_legacy_digest_json_compatibility(tmp_path):

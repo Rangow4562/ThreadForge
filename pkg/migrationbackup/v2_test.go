@@ -493,10 +493,17 @@ func writeBackupFixtureFile(t *testing.T, path, contents string) {
 
 func copyBackupFixtureTree(t *testing.T, sourceRoot, backupRoot string) {
 	t.Helper()
-	if err := os.MkdirAll(backupRoot, 0o700); err != nil {
+	rootInfo, err := os.Stat(sourceRoot)
+	if err != nil {
 		t.Fatal(err)
 	}
-	err := filepath.WalkDir(sourceRoot, func(sourcePath string, entry os.DirEntry, walkErr error) error {
+	if err := os.MkdirAll(backupRoot, rootInfo.Mode().Perm()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(backupRoot, rootInfo.Mode().Perm()); err != nil {
+		t.Fatal(err)
+	}
+	err = filepath.WalkDir(sourceRoot, func(sourcePath string, entry os.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
@@ -513,7 +520,10 @@ func copyBackupFixtureTree(t *testing.T, sourceRoot, backupRoot string) {
 		}
 		destination := filepath.Join(backupRoot, relative)
 		if info.IsDir() {
-			return os.MkdirAll(destination, 0o700)
+			if err := os.MkdirAll(destination, info.Mode().Perm()); err != nil {
+				return err
+			}
+			return os.Chmod(destination, info.Mode().Perm())
 		}
 		if !info.Mode().IsRegular() {
 			return os.ErrInvalid

@@ -970,10 +970,17 @@ func interruptMigrationApplyAndVerifyAtomicRecovery(t *testing.T, migrationID, m
 
 func copyMigrationSourceTree(t *testing.T, sourceRoot, backupRoot string) {
 	t.Helper()
-	if err := os.MkdirAll(backupRoot, 0o700); err != nil {
+	rootInfo, err := os.Stat(sourceRoot)
+	if err != nil {
+		t.Fatalf("stat migration source root: %v", err)
+	}
+	if err := os.MkdirAll(backupRoot, rootInfo.Mode().Perm()); err != nil {
 		t.Fatalf("create isolated migration backup: %v", err)
 	}
-	err := filepath.WalkDir(sourceRoot, func(sourcePath string, entry fs.DirEntry, walkErr error) error {
+	if err := os.Chmod(backupRoot, rootInfo.Mode().Perm()); err != nil {
+		t.Fatalf("preserve migration source root mode: %v", err)
+	}
+	err = filepath.WalkDir(sourceRoot, func(sourcePath string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
@@ -990,7 +997,10 @@ func copyMigrationSourceTree(t *testing.T, sourceRoot, backupRoot string) {
 		}
 		destination := filepath.Join(backupRoot, relative)
 		if info.IsDir() {
-			return os.MkdirAll(destination, 0o700)
+			if err := os.MkdirAll(destination, info.Mode().Perm()); err != nil {
+				return err
+			}
+			return os.Chmod(destination, info.Mode().Perm())
 		}
 		if !info.Mode().IsRegular() {
 			return fmt.Errorf("test source tree contains a non-regular path")

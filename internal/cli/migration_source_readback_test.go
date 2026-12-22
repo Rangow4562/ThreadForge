@@ -764,6 +764,9 @@ type migrationSourceReadbackResult struct {
 	Coverage     migrationcoverage.Report
 }
 
+// Full independent-backup verification can be I/O-bound on large real checkouts.
+const migrationReadbackInterruptionTimeout = 10 * time.Minute
+
 func runConfiguredMigrationSourceReadback(t *testing.T, product migrate.Product, sourceRoot string) migrationSourceReadbackResult {
 	t.Helper()
 	absoluteRoot, err := filepath.Abs(sourceRoot)
@@ -917,26 +920,31 @@ func interruptMigrationApplyAndVerifyAtomicRecovery(t *testing.T, migrationID, m
 	ready := make(chan error, 1)
 	go func() {
 		scanner := bufio.NewScanner(stdout)
+		var childOutput strings.Builder
 		for scanner.Scan() {
-			if strings.TrimSpace(scanner.Text()) == "MIGRATION_PROGRESS_READY" {
+			line := strings.TrimSpace(scanner.Text())
+			if line == "MIGRATION_PROGRESS_READY" {
 				ready <- nil
 				return
 			}
+			if childOutput.Len() < 8192 {
+				_, _ = fmt.Fprintf(&childOutput, "%s\n", line)
+			}
 		}
 		if err := scanner.Err(); err != nil {
-			ready <- err
+			ready <- fmt.Errorf("read migration helper output: %w; stdout=%s", err, childOutput.String())
 			return
 		}
-		ready <- errors.New("migration CLI exited before staging its first row")
+		ready <- fmt.Errorf("migration CLI exited before staging its first row; stdout=%s", childOutput.String())
 	}()
 	select {
 	case err := <-ready:
 		if err != nil {
 			_ = command.Process.Kill()
-			_ = command.Wait()
-			t.Fatalf("migration %s missed its interruption point: %v; stderr=%s", migrationID, err, stderr.String())
+			waitErr := command.Wait()
+			t.Fatalf("migration %s missed its interruption point: %v; child_wait=%v; stderr=%s", migrationID, err, waitErr, stderr.String())
 		}
-	case <-time.After(120 * time.Second):
+	case <-time.After(migrationReadbackInterruptionTimeout):
 		_ = command.Process.Kill()
 		_ = command.Wait()
 		t.Fatalf("migration %s did not reach its interruption point; stderr=%s", migrationID, stderr.String())
@@ -962,10 +970,17 @@ func interruptMigrationApplyAndVerifyAtomicRecovery(t *testing.T, migrationID, m
 
 func copyMigrationSourceTree(t *testing.T, sourceRoot, backupRoot string) {
 	t.Helper()
-	if err := os.MkdirAll(backupRoot, 0o700); err != nil {
+	rootInfo, err := os.Stat(sourceRoot)
+	if err != nil {
+		t.Fatalf("stat migration source root: %v", err)
+	}
+	if err := os.MkdirAll(backupRoot, rootInfo.Mode().Perm()); err != nil {
 		t.Fatalf("create isolated migration backup: %v", err)
 	}
-	err := filepath.WalkDir(sourceRoot, func(sourcePath string, entry fs.DirEntry, walkErr error) error {
+	if err := os.Chmod(backupRoot, rootInfo.Mode().Perm()); err != nil {
+		t.Fatalf("preserve migration source root mode: %v", err)
+	}
+	err = filepath.WalkDir(sourceRoot, func(sourcePath string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
@@ -982,7 +997,10 @@ func copyMigrationSourceTree(t *testing.T, sourceRoot, backupRoot string) {
 		}
 		destination := filepath.Join(backupRoot, relative)
 		if info.IsDir() {
-			return os.MkdirAll(destination, 0o700)
+			if err := os.MkdirAll(destination, info.Mode().Perm()); err != nil {
+				return err
+			}
+			return os.Chmod(destination, info.Mode().Perm())
 		}
 		if !info.Mode().IsRegular() {
 			return fmt.Errorf("test source tree contains a non-regular path")

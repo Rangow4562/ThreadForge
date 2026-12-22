@@ -179,7 +179,8 @@ func TestAssessRequiresSnapshotBoundSourceBackupVerification(t *testing.T) {
 		SnapshotSHA256:   tampered.Migrations[0].SnapshotSHA256,
 		SourceTreeSHA256: testDigest("source-tree"),
 		BackupTreeSHA256: testDigest("source-tree"),
-		SourceFiles:      4, BackupFiles: 4, SourceBytes: 4, BackupBytes: 4,
+		SourceFiles:      4, BackupFiles: 4, SourceDirectories: 1, BackupDirectories: 1,
+		SourceBytes: 4, BackupBytes: 4,
 		Status: "verified",
 	}
 	if err := migrationbackup.Validate(changed); err != nil {
@@ -1356,7 +1357,8 @@ func writeMigrationBackupFixtureNamed(t *testing.T, root string, migration Migra
 		SnapshotSHA256:   migration.SnapshotSHA256,
 		SourceTreeSHA256: treeDigest,
 		BackupTreeSHA256: treeDigest,
-		SourceFiles:      4, BackupFiles: 4, SourceBytes: 4, BackupBytes: 4,
+		SourceFiles:      4, BackupFiles: 4, SourceDirectories: 1, BackupDirectories: 1,
+		SourceBytes: 4, BackupBytes: 4,
 		Status: "verified",
 	}
 	if err := migrationbackup.Validate(backup); err != nil {

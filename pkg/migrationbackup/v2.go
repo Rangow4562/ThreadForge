@@ -17,13 +17,15 @@ import (
 	"github.com/threadforge-ai/threadforge/internal/migrate"
 )
 
-const SchemaVersion = "threadforge.migration-source-backup-verification.v1"
+const SchemaVersion = "threadforge.migration-source-backup-verification.v2"
 
 const (
-	maxFiles         = 10000
-	maxEntries       = 100000
-	maxTotalBytes    = int64(1 << 30)
-	maxTreeFileBytes = maxTotalBytes
+	maxFiles          = 25000
+	maxEntries        = 100000
+	maxDifferentFiles = 2 * maxFiles
+	maxDifferentDirs  = 2 * maxEntries
+	maxTotalBytes     = int64(1 << 30)
+	maxTreeFileBytes  = maxTotalBytes
 )
 
 type Report struct {
@@ -36,9 +38,12 @@ type Report struct {
 	BackupTreeSHA256         string `json:"backup_tree_sha256"`
 	SourceFiles              int    `json:"source_files"`
 	BackupFiles              int    `json:"backup_files"`
+	SourceDirectories        int    `json:"source_directories"`
+	BackupDirectories        int    `json:"backup_directories"`
 	SourceBytes              int64  `json:"source_bytes"`
 	BackupBytes              int64  `json:"backup_bytes"`
 	DifferentFiles           int    `json:"different_files"`
+	DifferentDirectories     int    `json:"different_directories"`
 	SnapshotSourceMismatches int    `json:"snapshot_source_mismatches"`
 	SharedFiles              int    `json:"shared_files"`
 	Status                   string `json:"status"`
@@ -53,14 +58,20 @@ type fileState struct {
 }
 
 type treeState struct {
-	root   string
-	files  map[string]fileState
-	sha256 string
-	bytes  int64
+	root        string
+	files       map[string]fileState
+	directories map[string]directoryState
+	sha256      string
+	bytes       int64
 }
 
-// VerifySnapshot compares the entire regular-file trees selected by a verified
-// migration snapshot. It emits no source or backup paths and never copies data.
+type directoryState struct {
+	mode uint32
+	info os.FileInfo
+}
+
+// VerifySnapshot compares the complete file-and-directory trees selected by a
+// verified migration snapshot. It emits no source or backup paths and never copies data.
 func VerifySnapshot(manifestPath, backupRoot string) (Report, error) {
 	manifest, err := migrate.LoadSnapshot(manifestPath)
 	if err != nil {
@@ -115,12 +126,14 @@ func VerifySnapshot(manifestPath, backupRoot string) (Report, error) {
 	}
 
 	different := differentFileCount(sourceSecond, backupSecond)
+	differentDirectories := differentDirectoryCount(sourceSecond, backupSecond)
 	snapshotMismatches := snapshotSourceMismatchCount(sourceSecond, manifest, currentInventory) + externalSourceMismatches
 	shared := sharedFileCount(sourceSecond, backupSecond)
 	status := "mismatch"
-	if different == 0 && snapshotMismatches == 0 && shared == 0 &&
+	if different == 0 && differentDirectories == 0 && snapshotMismatches == 0 && shared == 0 &&
 		sourceSecond.sha256 == backupSecond.sha256 && sourceSecond.bytes == backupSecond.bytes &&
-		len(sourceSecond.files) == len(backupSecond.files) {
+		len(sourceSecond.files) == len(backupSecond.files) &&
+		len(sourceSecond.directories) == len(backupSecond.directories) {
 		status = "verified"
 	}
 	report := Report{
@@ -132,8 +145,9 @@ func VerifySnapshot(manifestPath, backupRoot string) (Report, error) {
 		SourceTreeSHA256:         sourceSecond.sha256,
 		BackupTreeSHA256:         backupSecond.sha256,
 		SourceFiles:              len(sourceSecond.files), BackupFiles: len(backupSecond.files),
+		SourceDirectories: len(sourceSecond.directories), BackupDirectories: len(backupSecond.directories),
 		SourceBytes: sourceSecond.bytes, BackupBytes: backupSecond.bytes,
-		DifferentFiles: different, SnapshotSourceMismatches: snapshotMismatches,
+		DifferentFiles: different, DifferentDirectories: differentDirectories, SnapshotSourceMismatches: snapshotMismatches,
 		SharedFiles: shared, Status: status,
 	}
 	if err := Validate(report); err != nil {
@@ -157,8 +171,11 @@ func Validate(report Report) error {
 		}
 	}
 	if report.SourceFiles < 0 || report.SourceFiles > maxFiles || report.BackupFiles < 0 || report.BackupFiles > maxFiles ||
+		report.SourceDirectories < 1 || report.SourceDirectories > maxEntries ||
+		report.BackupDirectories < 1 || report.BackupDirectories > maxEntries ||
 		report.SourceBytes < 0 || report.SourceBytes > maxTotalBytes || report.BackupBytes < 0 || report.BackupBytes > maxTotalBytes ||
-		report.DifferentFiles < 0 || report.DifferentFiles > maxFiles ||
+		report.DifferentFiles < 0 || report.DifferentFiles > maxDifferentFiles ||
+		report.DifferentDirectories < 0 || report.DifferentDirectories > maxDifferentDirs ||
 		report.SnapshotSourceMismatches < 0 || report.SnapshotSourceMismatches > maxFiles ||
 		report.SharedFiles < 0 || report.SharedFiles > maxFiles {
 		return errors.New("migration backup counts exceed their bounds")
@@ -169,7 +186,9 @@ func Validate(report Report) error {
 	if report.Status == "verified" && (report.SourceTreeSHA256 != report.BackupTreeSHA256 ||
 		report.SourceFingerprint != report.CurrentSourceFingerprint ||
 		report.SourceFiles != report.BackupFiles || report.SourceBytes != report.BackupBytes ||
-		report.DifferentFiles != 0 || report.SnapshotSourceMismatches != 0 || report.SharedFiles != 0) {
+		report.SourceDirectories != report.BackupDirectories ||
+		report.DifferentFiles != 0 || report.DifferentDirectories != 0 ||
+		report.SnapshotSourceMismatches != 0 || report.SharedFiles != 0) {
 		return errors.New("verified migration backup receipt contains mismatches")
 	}
 	return nil
@@ -218,8 +237,7 @@ func pathWithin(root, candidate string) bool {
 }
 
 func scanTree(root string) (treeState, error) {
-	state := treeState{root: root, files: make(map[string]fileState)}
-	directories := make(map[string]struct{})
+	state := treeState{root: root, files: make(map[string]fileState), directories: make(map[string]directoryState)}
 	casePaths := make(map[string]struct{})
 	entries := 0
 	err := filepath.WalkDir(root, func(fullPath string, entry os.DirEntry, walkErr error) error {
@@ -239,7 +257,7 @@ func scanTree(root string) (treeState, error) {
 			return errors.New("tree path is invalid")
 		}
 		if relative == "." {
-			directories[relative] = struct{}{}
+			state.directories[relative] = directoryState{mode: uint32(info.Mode().Perm()), info: info}
 			return nil
 		}
 		relative = filepath.ToSlash(relative)
@@ -254,7 +272,7 @@ func scanTree(root string) (treeState, error) {
 			casePaths[folded] = struct{}{}
 		}
 		if info.IsDir() {
-			directories[relative] = struct{}{}
+			state.directories[relative] = directoryState{mode: uint32(info.Mode().Perm()), info: info}
 			return nil
 		}
 		if !info.Mode().IsRegular() {
@@ -306,31 +324,31 @@ func scanTree(root string) (treeState, error) {
 	if err != nil {
 		return treeState{}, err
 	}
-	for relative := range directories {
+	for relative, directory := range state.directories {
 		fullPath := root
 		if relative != "." {
 			fullPath = filepath.Join(root, filepath.FromSlash(relative))
 		}
 		after, err := os.Lstat(fullPath)
-		if err != nil || !after.IsDir() || after.Mode()&os.ModeSymlink != 0 {
+		if err != nil || !after.IsDir() || after.Mode()&os.ModeSymlink != 0 ||
+			!os.SameFile(directory.info, after) || uint32(after.Mode().Perm()) != directory.mode {
 			return treeState{}, errors.New("tree directory changed during reading")
 		}
 	}
-	paths := make([]string, 0, len(state.files))
-	for relative := range state.files {
-		paths = append(paths, relative)
+	commitments := make([]treeCommitment, 0, len(state.files)+len(state.directories))
+	for relative, directory := range state.directories {
+		commitments = append(commitments, treeCommitment{Type: "directory", Path: relative, Mode: directory.mode})
 	}
-	sort.Strings(paths)
-	commitments := make([]treeCommitment, 0, len(paths))
-	for _, relative := range paths {
+	for relative := range state.files {
 		file := state.files[relative]
 		current, err := os.Lstat(filepath.Join(root, filepath.FromSlash(relative)))
 		if err != nil || !current.Mode().IsRegular() || current.Mode()&os.ModeSymlink != 0 || !os.SameFile(file.info, current) ||
 			current.Size() != file.size || uint32(current.Mode().Perm()) != file.mode || !current.ModTime().Equal(file.info.ModTime()) {
 			return treeState{}, errors.New("tree files changed during traversal")
 		}
-		commitments = append(commitments, treeCommitment{Path: relative, Size: file.size, Mode: file.mode, SHA256: file.digest})
+		commitments = append(commitments, treeCommitment{Type: "file", Path: relative, Size: file.size, Mode: file.mode, SHA256: file.digest})
 	}
+	sort.Slice(commitments, func(left, right int) bool { return commitments[left].Path < commitments[right].Path })
 	encoded, err := json.Marshal(commitments)
 	if err != nil {
 		return treeState{}, errors.New("tree commitment could not be encoded")
@@ -341,6 +359,7 @@ func scanTree(root string) (treeState, error) {
 }
 
 type treeCommitment struct {
+	Type   string `json:"type"`
 	Path   string `json:"path"`
 	Size   int64  `json:"size"`
 	Mode   uint32 `json:"mode"`
@@ -348,12 +367,19 @@ type treeCommitment struct {
 }
 
 func sameTree(left, right treeState) bool {
-	if left.sha256 != right.sha256 || left.bytes != right.bytes || len(left.files) != len(right.files) {
+	if left.sha256 != right.sha256 || left.bytes != right.bytes ||
+		len(left.files) != len(right.files) || len(left.directories) != len(right.directories) {
 		return false
 	}
 	for path, a := range left.files {
 		b, ok := right.files[path]
 		if !ok || a.size != b.size || a.mode != b.mode || a.digest != b.digest || a.contentDigest != b.contentDigest {
+			return false
+		}
+	}
+	for path, a := range left.directories {
+		b, ok := right.directories[path]
+		if !ok || a.mode != b.mode || !os.SameFile(a.info, b.info) {
 			return false
 		}
 	}
@@ -374,6 +400,25 @@ func differentFileCount(source, backup treeState) int {
 		b, backupOK := backup.files[path]
 		if !sourceOK || !backupOK || a.size != b.size || a.mode != b.mode || a.digest != b.digest ||
 			a.contentDigest != b.contentDigest {
+			different++
+		}
+	}
+	return different
+}
+
+func differentDirectoryCount(source, backup treeState) int {
+	paths := make(map[string]struct{}, len(source.directories)+len(backup.directories))
+	for path := range source.directories {
+		paths[path] = struct{}{}
+	}
+	for path := range backup.directories {
+		paths[path] = struct{}{}
+	}
+	different := 0
+	for path := range paths {
+		a, sourceOK := source.directories[path]
+		b, backupOK := backup.directories[path]
+		if !sourceOK || !backupOK || a.mode != b.mode {
 			different++
 		}
 	}

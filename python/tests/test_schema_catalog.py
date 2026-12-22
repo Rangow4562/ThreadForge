@@ -3287,6 +3287,28 @@ def test_cutover_v5_requires_format_coverage_and_source_backup_verification():
         "status": "verified",
     })
 
+    backup_v2_schema = json.loads((SCHEMA_DIRECTORY / "migration-source-backup-verification-v2.schema.json").read_text(encoding="utf-8"))
+    validator_for(backup_v2_schema)(backup_v2_schema).validate({
+        "schema_version": "threadforge.migration-source-backup-verification.v2",
+        "product": "beacon",
+        "source_fingerprint": "b" * 64,
+        "current_source_fingerprint": "b" * 64,
+        "snapshot_sha256": "c" * 64,
+        "source_tree_sha256": "e" * 64,
+        "backup_tree_sha256": "e" * 64,
+        "source_files": 1,
+        "backup_files": 1,
+        "source_directories": 3,
+        "backup_directories": 3,
+        "source_bytes": 1,
+        "backup_bytes": 1,
+        "different_files": 0,
+        "different_directories": 0,
+        "snapshot_source_mismatches": 0,
+        "shared_files": 0,
+        "status": "verified",
+    })
+
     coverage_schema = json.loads((SCHEMA_DIRECTORY / "migration-format-coverage-v1.schema.json").read_text(encoding="utf-8"))
     coverage_validator = validator_for(coverage_schema)(coverage_schema)
     coverage_document = {

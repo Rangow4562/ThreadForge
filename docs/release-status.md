@@ -1,6 +1,18 @@
 # Public release status
 
-## Current production-readiness recheck — December 11, 2026
+## Current production-readiness recheck — December 22, 2026
+
+**Threadforge is not production- or cutover-ready.** The default branch is `d365e037cca70647b174abc53c296fa4ab721647`. The latest public stable release remains `v0.5.0`, published November 5, 2026. The active migration change is [PR #46](https://github.com/Rangow4562/ThreadForge/pull/46), open against `main` at `4ff0e99321e51a7edb56a7ff6311099546e74f77`; GitHub reports `BLOCKED` / `REVIEW_REQUIRED`.
+
+Exact-head workflow run `50983395570` completed with 29 jobs successful, six release/evidence jobs skipped under pull-request policy, and one failed job: `Python dependency vulnerability audit`. The `Required CI gate` is therefore red. A local `uv audit --locked --preview-features audit` reproduced two findings: Pillow `13.0.0` (`GHSA-rr9w-vmjp-9cg9`, no fixed package version available) and Transformers `5.19.0` (`GHSA-p9cj-vqc4-6qf6`, fixed from `5.25.0`). A compatibility-constrained lock experiment confirmed that vLLM `0.32`–`0.34` require Transformers below `5.25`; vLLM `0.35` resolves the patched Transformers line but adds `orjson 3.13.0`, which currently has four advisories without patched versions. No suppression or unreviewed dependency change was accepted.
+
+The December 22 hermetic installed-host smoke (`threadforge.installed-skill-smoke.v51`) exited successfully with zero real-model invocations. It verified the selected Antigravity `1.6.1` task-resume, receipt, and project plan-gate paths; Codex CLI `0.179.0` discovery; and Command Code `1.93.5` project MCP/skill discovery. Command Code agent execution remains skipped because the isolated CLI requires login, and GitHub Copilot CLI `1.0.64` plan-gate coverage remains partial because `apply_patch` and `str_replace_editor` were not exposed. This is selected-version fixture/configuration evidence, not complete host parity, model efficacy, or a security-boundary claim. See [installed-host smoke details](installed-skill-smoke.md).
+
+Read-only production CLI inspections on December 22 found zero eligible files, records, or bytes in the supplied Mancode and RRSI code-checkout roots; each returned the empty-set SHA-256 `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`. No snapshot or apply was run. Authoritative Mancode workspace/team roots and RRSI run/evaluation roots remain owner inputs.
+
+Other open acceptance gates include complete documented product/host parity, populated-source migration with count/hash reconciliation and rollback, independently run held-out efficacy/cost/no-regression evidence, the cross-clone task-state privacy decision, human legal/privacy/security/name clearance, correction and verification of published release assets, qualifying independent review, and signed cutover authorization. Do not publish or retire legacy systems until all gates pass.
+
+## Historical production-readiness snapshot — December 11, 2026
 
 PR #25's last cited verified baseline is commit `17a22272fd3bcf363edf1d16f37c7b027d0c27d2` on `codex/procedure-graph-mcp-hardening-20261127`. Exact-head hosted run `48751757350` completed successfully: 35 jobs succeeded, six release/evidence jobs were skipped under pull-request policy, and zero jobs failed. This baseline is documentation-only atop the Go remediation at `cb78ee2fda33856a9319acd8e28bb2a72e671918`; the Windows `pwsh -NoProfile -File .\test.ps1` gate passed 34/34 locally on that code tree. PR #25 subsequently adds the candidate-retention and published-asset fallback changes described below; run `48751757350` does not validate that follow-up. These checks do not establish a release candidate or production authorization.
 

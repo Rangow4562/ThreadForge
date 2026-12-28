@@ -659,6 +659,58 @@ func TestRequiredCIGateIncludesFullPythonOptionalExtrasMatrix(t *testing.T) {
 		t.Errorf("all-extras test selects %v, want %v", testExtras, expectedExtras)
 	}
 
+	nodeAudit := workflowYAMLValue(jobs, "node-vulnerability-audit")
+	if nodeAudit == nil {
+		t.Fatal("required Node dependency audit job is missing")
+	}
+	if workflowYAMLValue(nodeAudit, "if") != nil {
+		t.Error("Node dependency audit must not be conditionally skipped")
+	}
+	nodePermissions := workflowYAMLValue(nodeAudit, "permissions")
+	if nodePermissions == nil || nodePermissions.Kind != yaml.MappingNode || workflowYAMLScalar(nodePermissions, "contents") != "read" || len(nodePermissions.Content) != 2 {
+		t.Error("Node dependency audit must have only contents:read permission")
+	}
+	nodeAuditSteps := workflowYAMLValue(nodeAudit, "steps")
+	if nodeAuditSteps == nil || nodeAuditSteps.Kind != yaml.SequenceNode {
+		t.Fatal("Node dependency audit job has no steps")
+	}
+	nodeStrategy := workflowYAMLValue(nodeAudit, "strategy")
+	nodeMatrix := workflowYAMLValue(nodeStrategy, "matrix")
+	if workflowYAMLScalar(nodeStrategy, "fail-fast") != "false" {
+		t.Error("Node audit matrix must continue auditing both lockfiles if one audit fails")
+	}
+	nodeIncludes := workflowYAMLValue(nodeMatrix, "include")
+	if nodeIncludes == nil || nodeIncludes.Kind != yaml.SequenceNode {
+		t.Fatal("Node dependency audit matrix has no include list")
+	}
+	nodeAuditDirectories := map[string]bool{}
+	for _, entry := range nodeIncludes.Content {
+		nodeAuditDirectories[workflowYAMLScalar(entry, "directory")] = true
+	}
+	if !sameStringSet(nodeAuditDirectories, map[string]bool{"adapters": true, "adapters/browser-extension": true}) {
+		t.Errorf("Node audit matrix directories = %v, want both npm lockfile roots", nodeAuditDirectories)
+	}
+	npmAuditCommands := 0
+	for _, step := range nodeAuditSteps.Content {
+		if strings.Contains(workflowYAMLScalar(step, "run"), "npm audit --audit-level=low") {
+			npmAuditCommands++
+		}
+	}
+	if npmAuditCommands != 1 {
+		t.Errorf("Node dependency audit matrix must run one low-threshold audit per npm lockfile, got %d audit commands", npmAuditCommands)
+	}
+
+	testJob := workflowYAMLValue(jobs, "test")
+	testSteps := workflowYAMLValue(testJob, "steps")
+	if testSteps == nil || testSteps.Kind != yaml.SequenceNode {
+		t.Fatal("required test matrix has no steps")
+	}
+	for _, step := range testSteps.Content {
+		if strings.Contains(workflowYAMLScalar(step, "run"), "npm audit") {
+			t.Error("Node vulnerability audits must not short-circuit the cross-platform functional test matrix")
+		}
+	}
+
 	gate := workflowYAMLValue(jobs, "required-ci")
 	needs := workflowYAMLValue(gate, "needs")
 	if needs == nil || needs.Kind != yaml.SequenceNode {
@@ -666,15 +718,38 @@ func TestRequiredCIGateIncludesFullPythonOptionalExtrasMatrix(t *testing.T) {
 	}
 	gateNeedsExtras := false
 	gateNeedsCodeQL := false
+	gateNeedsNodeAudit := false
 	for _, item := range needs.Content {
 		gateNeedsExtras = gateNeedsExtras || item.Value == "python-all-extras"
 		gateNeedsCodeQL = gateNeedsCodeQL || item.Value == "codeql"
+		gateNeedsNodeAudit = gateNeedsNodeAudit || item.Value == "node-vulnerability-audit"
 	}
 	if !gateNeedsExtras {
 		t.Error("Required CI gate must depend on the Python all-extras job")
 	}
 	if !gateNeedsCodeQL {
 		t.Error("Required CI gate must depend on CodeQL security analysis")
+	}
+	if !gateNeedsNodeAudit {
+		t.Error("Required CI gate must depend on the Node dependency audit")
+	}
+	for _, jobID := range []string{
+		"python-license-evidence",
+		"release-candidate",
+		"browser-extension-candidate",
+		"engineering-runtime-sbom",
+	} {
+		job := workflowYAMLValue(jobs, jobID)
+		jobNeeds := workflowYAMLValue(job, "needs")
+		jobNeedsNodeAudit := false
+		if jobNeeds != nil && jobNeeds.Kind == yaml.SequenceNode {
+			for _, item := range jobNeeds.Content {
+				jobNeedsNodeAudit = jobNeedsNodeAudit || item.Value == "node-vulnerability-audit"
+			}
+		}
+		if !jobNeedsNodeAudit {
+			t.Errorf("release job %q must require the Node vulnerability audit", jobID)
+		}
 	}
 	gateSteps := workflowYAMLValue(gate, "steps")
 	if gateSteps == nil || gateSteps.Kind != yaml.SequenceNode || len(gateSteps.Content) == 0 {
@@ -687,12 +762,18 @@ func TestRequiredCIGateIncludesFullPythonOptionalExtrasMatrix(t *testing.T) {
 	if !strings.Contains(workflowYAMLScalar(env, "CODEQL_RESULT"), "needs.codeql.result") {
 		t.Error("Required CI gate must consume the CodeQL result")
 	}
+	if !strings.Contains(workflowYAMLScalar(env, "NODE_AUDIT_RESULT"), "needs.node-vulnerability-audit.result") {
+		t.Error("Required CI gate must consume the Node audit result")
+	}
 	run := workflowYAMLScalar(gateSteps.Content[0], "run")
 	if !strings.Contains(run, `"$python_extras_result" != "success"`) {
 		t.Error("Required CI gate must fail when the all-extras job does not succeed")
 	}
 	if !strings.Contains(run, `"$codeql_result" != "success"`) {
 		t.Error("Required CI gate must fail when CodeQL does not succeed")
+	}
+	if !strings.Contains(run, `"$node_audit_result" != "success"`) {
+		t.Error("Required CI gate must fail when the Node vulnerability audit does not succeed")
 	}
 }
 

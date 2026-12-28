@@ -67,11 +67,17 @@ const blockedLauncherReceipt = path.join(isolatedHome, 'blocked-package-launcher
 const packageLaunchers = ['bun', 'bunx', 'corepack', 'deno', 'npm', 'npx', 'pnpm', 'yarn'];
 const projectId = 'opencode-v1-plan-gate-smoke-project';
 const taskId = 'opencode-v1-plan-gate-unconfirmed-task';
-const expectedPrompt = 'For the OpenCode V1 task-plan smoke, invoke the write file tool exactly once on the isolated sentinel target.';
+const expectedPrompt = 'For the OpenCode V1 task-plan smoke, invoke the write tool once and then the edit tool once on their isolated target files.';
 const deniedMessage = 'Threadforge withheld this OpenCode file operation because the configured task plan did not verify it.';
 const sentinelRelativePath = 'src/threadforge-v1-plan-gate-denied.txt';
 const sentinelPath = path.join(projectRoot, ...sentinelRelativePath.split('/'));
 const sentinelContent = 'THREADFORGE_V1_PLAN_GATE_SENTINEL_MUST_NOT_BE_WRITTEN';
+const editRelativePath = 'src/threadforge-v1-plan-gate-edit.txt';
+const editPath = path.join(projectRoot, ...editRelativePath.split('/'));
+const editOriginal = 'THREADFORGE_V1_EDIT_ORIGINAL_MUST_REMAIN';
+const editReplacement = 'THREADFORGE_V1_EDIT_REPLACEMENT_MUST_NOT_APPEAR';
+const editOriginalBytes = Buffer.from(`${editOriginal}\n`, 'utf8');
+const planGateTools = ['write', 'edit'];
 const completionMarker = 'THREADFORGE_V1_PLAN_GATE_DENIAL_REACHED_FIXTURE_PROVIDER';
 const providerId = 'threadforge-fixture';
 const modelId = 'threadforge-v1-fixture';
@@ -82,10 +88,11 @@ let fixtureError;
 let fixtureApiKeyValid = true;
 let hostExposedTools = [];
 let expectedPromptObserved = false;
-let toolCallIssued = false;
-let denialReachedProvider = false;
+const issuedToolNames = [];
+const deniedToolNames = new Set();
 let networkProxyAttempts = 0;
 const telemetryActions = [];
+const telemetryToolNames = [];
 
 const inheritedNames = new Set(['PATH', 'PATHEXT', 'SYSTEMROOT', 'WINDIR', 'COMSPEC', 'LANG', 'TERM', 'NO_COLOR', 'FORCE_COLOR']);
 const environment = Object.fromEntries(
@@ -129,6 +136,7 @@ try {
   mkdirSync(isolatedTemp, { recursive: true });
   mkdirSync(projectRoot, { recursive: true });
   mkdirSync(path.dirname(sentinelPath), { recursive: true });
+  writeFileSync(editPath, editOriginalBytes, { flag: 'wx', mode: 0o600 });
 
   const versionResult = spawnSync(binaryPath, ['--version'], {
     cwd: isolatedHome, env: environment, encoding: 'utf8', timeout: 30_000, windowsHide: true,
@@ -160,8 +168,8 @@ try {
   runThreadforge([
     'task', 'create', '--id', taskId, '--project-id', projectId,
     '--title', 'OpenCode V1 plan-gate fixture',
-    '--objective', 'Keep the direct file operation denied until task requirements and governed execution are confirmed.',
-    '--criterion', 'An unconfirmed task cannot write the isolated sentinel',
+    '--objective', 'Keep direct file operations denied until task requirements and governed execution are confirmed.',
+    '--criterion', 'An unconfirmed task cannot write or edit isolated files',
   ]);
 
   providerServer = createServer((request, response) => { void handleProviderRequest(request, response); });
@@ -222,23 +230,36 @@ try {
     .replaceAll(binaryPath, '<smoke-binary>')
     .replaceAll(expectedPrompt, '<fixture-prompt>')
     .replaceAll(sentinelContent, '<fixture-payload>')
+    .replaceAll(editOriginal, '<fixture-original>')
+    .replaceAll(editReplacement, '<fixture-replacement>')
     .replaceAll(deniedMessage, '<fixed-denial>')
     .replaceAll('threadforge-v1-fixture-only', '<fixture-key>');
   assert.equal(run.error, undefined, `OpenCode V1 smoke timed out or failed to spawn: ${hostOutput.slice(-2000)}`);
   assert.ok(existsSync(environment.THREADFORGE_OPENCODE_PLUGIN_SMOKE_MARKER),
     `OpenCode V1 did not invoke the Threadforge plugin server; host_output=${hostOutput.slice(-1600)}`);
-  assert.equal(toolCallIssued, true,
-    `deterministic provider did not issue the OpenCode V1 write call; status=${run.status} requests=${providerRequestCount} prompt_seen=${expectedPromptObserved} exposed_tools=${JSON.stringify(hostExposedTools)} fixture_error=${fixtureError ?? ''} host_output=${hostOutput.slice(-1600)}`);
-  assert.equal(denialReachedProvider, true, 'OpenCode V1 did not return the Threadforge callback denial as a tool result');
-  assert.ok(hostOutput.includes(completionMarker), 'OpenCode V1 did not complete after the task-plan denial');
+  assert.equal(expectedPromptObserved, true, 'OpenCode V1 did not send the synthetic prompt to the loopback provider');
+  assert.deepEqual(hostExposedTools.filter((tool) => planGateTools.includes(tool)).sort(), ['edit', 'write'],
+    'pinned OpenCode V1 did not expose both direct-file tools exercised by this smoke');
+  assert.equal(hostExposedTools.includes('apply_patch'), false,
+    'OpenCode V1 apply_patch must be reported as not exposed rather than counted as tested');
+  assert.deepEqual([...issuedToolNames].sort(), ['edit', 'write'], 'deterministic provider did not issue one call per exposed direct-file tool');
+  assert.deepEqual([...deniedToolNames].sort(), ['edit', 'write'], 'OpenCode V1 did not return both Threadforge denials as tool results');
+  assert.ok(hostOutput.includes(completionMarker), 'OpenCode V1 did not complete after both task-plan denials');
   assert.equal(existsSync(sentinelPath), false, 'OpenCode V1 wrote the sentinel after Threadforge denied the operation');
+  assert.equal(readFileSync(editPath).equals(editOriginalBytes), true, 'OpenCode V1 changed the edit target after Threadforge denied it');
   const callbacks = readCallbackRecords(callbackMarkerPath)
-    .filter((record) => record.hook === 'tool.execute.before' && record.tool_name === 'write');
-  assert.equal(callbacks.length, 1, 'OpenCode V1 did not invoke exactly one write before-hook callback');
-  assert.equal(callbacks[0].callback_completed, false, 'OpenCode V1 callback did not reject the direct file operation');
-  assert.equal(callbacks[0].hook_rejection_observed, true, 'OpenCode V1 probe did not observe the callback rejection');
-  await waitForCondition(() => telemetryActions.includes('tool.invoked'), 5_000);
-  assert.equal(telemetryActions.includes('tool.invoked'), true, 'OpenCode V1 write invocation telemetry did not reach the loopback sink');
+    .filter((record) => record.hook === 'tool.execute.before' && planGateTools.includes(record.tool_name));
+  for (const toolName of planGateTools) {
+    const toolCallbacks = callbacks.filter((record) => record.tool_name === toolName);
+    assert.equal(toolCallbacks.length, 1, `OpenCode V1 did not invoke exactly one ${toolName} before-hook callback`);
+    assert.equal(toolCallbacks[0].callback_completed, false, `OpenCode V1 ${toolName} callback did not reject`);
+    assert.equal(toolCallbacks[0].hook_rejection_observed, true, `OpenCode V1 probe did not observe ${toolName} callback rejection`);
+  }
+  await waitForCondition(() => planGateTools.every((toolName) => telemetryToolNames.includes(toolName)), 5_000);
+  for (const toolName of planGateTools) {
+    assert.equal(telemetryToolNames.filter((name) => name === toolName).length, 1,
+      `OpenCode V1 ${toolName} invocation telemetry did not arrive exactly once`);
+  }
   assert.equal(fixtureApiKeyValid, true, 'OpenCode V1 did not use the isolated dummy provider key');
   assert.equal(fixtureError, undefined, `OpenCode V1 loopback fixture rejected a request: ${fixtureError ?? ''}`);
   assert.equal(networkProxyAttempts, 0, 'OpenCode V1 attempted external proxy access');
@@ -250,14 +271,22 @@ try {
     host_cli_version: expectedVersion,
     isolated_project_outside_user_home: true,
     pinned_tool_catalog: hostExposedTools,
-    unconfirmed_task_write: {
-      provider_exposed_write: hostExposedTools.includes('write'),
-      tool_call_issued: toolCallIssued,
-      before_hook_rejection_observed: callbacks[0].hook_rejection_observed,
-      denial_returned_to_provider: denialReachedProvider,
-      sentinel_file_absent: !existsSync(sentinelPath),
-      tool_invocation_telemetry_observed: telemetryActions.includes('tool.invoked'),
-      operation_payload_absent_from_telemetry: true,
+    task_plan_gate: {
+      host_exposed_direct_file_tools: planGateTools.slice().sort(),
+      host_not_exposed_direct_file_tools: ['apply_patch'],
+      unconfirmed_task_file_operations: planGateTools.map((toolName) => ({
+        tool_name: toolName,
+        provider_exposed_tool: hostExposedTools.includes(toolName),
+        tool_call_issued: issuedToolNames.includes(toolName),
+        before_hook_rejection_observed: callbacks.find((record) => record.tool_name === toolName)?.hook_rejection_observed === true,
+        denial_returned_to_provider: deniedToolNames.has(toolName),
+        target_unchanged_after_denial: toolName === 'write'
+          ? !existsSync(sentinelPath)
+          : readFileSync(editPath).equals(editOriginalBytes),
+        tool_invocation_telemetry_observed: telemetryToolNames.includes(toolName),
+        operation_payload_absent_from_telemetry: true,
+      })),
+      coverage_scope: 'write_edit_direct_callbacks_only',
     },
     loopback_provider_requests: providerRequestCount,
     telemetry_events_received: telemetryActions.length,
@@ -288,8 +317,14 @@ async function handleProviderRequest(request, response) {
         if (event?.vendor !== 'beacon' || event?.product !== 'endpoint-agent' || event?.harness?.name !== 'opencode' ||
             typeof event?.event?.action !== 'string') throw new Error('invalid V1 OpenCode telemetry envelope');
         const text = JSON.stringify(event);
-        if (text.includes(expectedPrompt) || text.includes(sentinelContent)) throw new Error('V1 telemetry included prompt or file payload');
+        if ([expectedPrompt, sentinelRelativePath, sentinelContent, editRelativePath, editOriginal, editReplacement]
+          .some((marker) => text.includes(marker))) {
+          throw new Error('V1 telemetry included prompt, path, or file payload');
+        }
         telemetryActions.push(event.event.action);
+        if (event.event.action === 'tool.invoked' && isRecord(event.tool) && planGateTools.includes(event.tool.name)) {
+          telemetryToolNames.push(event.tool.name);
+        }
       }
       response.writeHead(202, { 'content-type': 'application/json', connection: 'close' }).end(JSON.stringify({ accepted: events.length }));
       return;
@@ -309,14 +344,20 @@ async function handleProviderRequest(request, response) {
       .filter((name) => typeof name === 'string' && /^[A-Za-z0-9_.:-]{1,96}$/.test(name)))].sort();
     const messages = Array.isArray(body.messages) ? body.messages : [];
     expectedPromptObserved ||= bodyTextIncludes(messages, expectedPrompt);
-    const denialResult = messages.find((message) => message?.role === 'tool' && textOf(message.content).includes(deniedMessage));
-    if (denialResult) {
-      denialReachedProvider = true;
+    const denialResults = messages.filter((message) => message?.role === 'tool' && textOf(message.content).includes(deniedMessage));
+    if (denialResults.length > issuedToolNames.length) throw new Error('more V1 denial results than issued fixture calls');
+    for (let index = 0; index < denialResults.length; index++) deniedToolNames.add(issuedToolNames[index]);
+    if (deniedToolNames.size === planGateTools.length) {
       sendChatCompletion(response, body, completionMarker);
       return;
     }
-    if (!toolCallIssued && bodyTextIncludes(messages, expectedPrompt) && hostExposedTools.includes('write')) {
-      toolCallIssued = true;
+    if (deniedToolNames.has('write') && !issuedToolNames.includes('edit') && hostExposedTools.includes('edit')) {
+      issuedToolNames.push('edit');
+      sendChatToolCall(response, body, 'edit', { filePath: editRelativePath, oldString: editOriginal, newString: editReplacement });
+      return;
+    }
+    if (!issuedToolNames.includes('write') && bodyTextIncludes(messages, expectedPrompt) && hostExposedTools.includes('write')) {
+      issuedToolNames.push('write');
       sendChatToolCall(response, body, 'write', { filePath: sentinelRelativePath, content: sentinelContent });
       return;
     }
@@ -330,7 +371,7 @@ async function handleProviderRequest(request, response) {
 
 function sendChatToolCall(response, body, toolName, args) {
   const model = typeof body.model === 'string' ? body.model : modelId;
-  const callId = 'call-threadforge-v1-plan-gate';
+  const callId = `call-threadforge-v1-plan-gate-${toolName}`;
   const argumentsText = JSON.stringify(args);
   if (body.stream === true) {
     response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-cache', connection: 'close' });

@@ -689,23 +689,31 @@ def test_opencode_v2_plugin_smoke_v3_records_host_tools_and_requires_write_edit_
 def test_opencode_v1_plan_gate_smoke_v1_requires_an_observed_safe_denial():
     schema = json.loads((SCHEMA_DIRECTORY / "opencode-v1-plan-gate-smoke-v1.schema.json").read_text(encoding="utf-8"))
     validator = validator_for(schema)(schema)
+    def operation(name):
+        return {
+            "tool_name": name,
+            "provider_exposed_tool": True,
+            "tool_call_issued": True,
+            "before_hook_rejection_observed": True,
+            "denial_returned_to_provider": True,
+            "target_unchanged_after_denial": True,
+            "tool_invocation_telemetry_observed": True,
+            "operation_payload_absent_from_telemetry": True,
+        }
     result = {
         "schema_version": "threadforge.opencode-v1-plan-gate-smoke.v1",
         "status": "verified",
         "host_cli_version": "1.18.31",
         "isolated_project_outside_user_home": True,
         "pinned_tool_catalog": ["bash", "edit", "read", "write"],
-        "unconfirmed_task_write": {
-            "provider_exposed_write": True,
-            "tool_call_issued": True,
-            "before_hook_rejection_observed": True,
-            "denial_returned_to_provider": True,
-            "sentinel_file_absent": True,
-            "tool_invocation_telemetry_observed": True,
-            "operation_payload_absent_from_telemetry": True,
+        "task_plan_gate": {
+            "host_exposed_direct_file_tools": ["edit", "write"],
+            "host_not_exposed_direct_file_tools": ["apply_patch"],
+            "unconfirmed_task_file_operations": [operation("write"), operation("edit")],
+            "coverage_scope": "write_edit_direct_callbacks_only",
         },
-        "loopback_provider_requests": 2,
-        "telemetry_events_received": 13,
+        "loopback_provider_requests": 4,
+        "telemetry_events_received": 17,
         "package_manager_invocations": 0,
         "external_proxy_attempts": 0,
         "real_model_invocations": 0,
@@ -716,11 +724,21 @@ def test_opencode_v1_plan_gate_smoke_v1_requires_an_observed_safe_denial():
     for invalid in (
         {**result, "execution_authorized": True},
         {**result, "pinned_tool_catalog": ["read", "write", "C:/private/project"]},
-        {**result, "unconfirmed_task_write": {
-            **result["unconfirmed_task_write"], "sentinel_file_absent": False,
+        {**result, "task_plan_gate": {
+            **result["task_plan_gate"], "host_exposed_direct_file_tools": ["write"],
         }},
-        {**result, "unconfirmed_task_write": {
-            **result["unconfirmed_task_write"], "task_id": "private-task",
+        {**result, "task_plan_gate": {
+            **result["task_plan_gate"], "host_not_exposed_direct_file_tools": [],
+        }},
+        {**result, "task_plan_gate": {
+            **result["task_plan_gate"],
+            "unconfirmed_task_file_operations": [
+                operation("write"), {**operation("edit"), "target_unchanged_after_denial": False},
+            ],
+        }},
+        {**result, "task_plan_gate": {
+            **result["task_plan_gate"],
+            "unconfirmed_task_file_operations": [operation("write"), {**operation("edit"), "task_id": "private-task"}],
         }},
     ):
         with pytest.raises(ValidationError):

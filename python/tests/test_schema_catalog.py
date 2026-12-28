@@ -613,6 +613,79 @@ def test_opencode_v2_plugin_smoke_v2_requires_host_surfaced_task_plan_denial():
         validator.validate({**result, "task_plan_gate": {**result["task_plan_gate"], "task_id": "private-task"}})
 
 
+def test_opencode_v2_plugin_smoke_v3_records_host_tools_and_requires_write_edit_denials():
+    schema = json.loads((SCHEMA_DIRECTORY / "opencode-v2-plugin-smoke-v3.schema.json").read_text(encoding="utf-8"))
+    validator = validator_for(schema)(schema)
+    def operation(name):
+        return {
+            "tool_name": name,
+            "provider_exposed_tool": True,
+            "tool_call_issued": True,
+            "before_hook_rejection_observed": True,
+            "denial_surfaced_to_host": True,
+            "target_unchanged_after_denial": True,
+            "tool_invocation_telemetry_observed": True,
+            "operation_payload_absent_from_telemetry": True,
+        }
+    result = {
+        "schema_version": "threadforge.opencode-v2-plugin-smoke.v3",
+        "status": "verified",
+        "host_cli_version": "opencode v2.3.0",
+        "isolated_storage_paths_verified": True,
+        "agent_config_free_temp_ancestors_verified": True,
+        "real_user_home_path_in_host_logs": False,
+        "approved_fixture_procedure_readback_verified": True,
+        "project_plugin_setup_invoked": True,
+        "registered_hooks": ["session.prompt", "session.context", "tool.execute.before", "tool.execute.after"],
+        "context_hook_invoked_with_memory": True,
+        "retrieved_memory_received_by_loopback_provider": True,
+        "loopback_provider_requests": 7,
+        "telemetry_events_received": 5,
+        "task_plan_gate": {
+            "host_exposed_direct_file_tools": ["edit", "write"],
+            "host_not_exposed_direct_file_tools": ["apply_patch"],
+            "unconfirmed_task_file_operations": [operation("write"), operation("edit")],
+            "coverage_scope": "write_edit_direct_callbacks_only",
+        },
+        "package_manager_invocations": 0,
+        "external_proxy_attempts": 0,
+        "real_model_invocations": 0,
+        "real_credentials_used": False,
+        "execution_authorized": False,
+    }
+    validator.validate(result)
+    with pytest.raises(ValidationError):
+        validator.validate({**result, "task_plan_gate": {
+            **result["task_plan_gate"],
+            "unconfirmed_task_file_operations": [operation("write")],
+        }})
+    with pytest.raises(ValidationError):
+        validator.validate({**result, "task_plan_gate": {
+            **result["task_plan_gate"],
+            "unconfirmed_task_file_operations": [operation("write"), operation("apply_patch")],
+        }})
+    with pytest.raises(ValidationError):
+        validator.validate({**result, "task_plan_gate": {
+            **result["task_plan_gate"],
+            "unconfirmed_task_file_operations": [
+                operation("write"),
+                {**operation("edit"), "target_unchanged_after_denial": False},
+            ],
+        }})
+    with pytest.raises(ValidationError):
+        validator.validate({**result, "task_plan_gate": {
+            **result["task_plan_gate"],
+            "host_exposed_direct_file_tools": ["write", "edit", "apply_patch"],
+        }})
+    with pytest.raises(ValidationError):
+        validator.validate({**result, "task_plan_gate": {
+            **result["task_plan_gate"],
+            "host_not_exposed_direct_file_tools": [],
+        }})
+    with pytest.raises(ValidationError):
+        validator.validate({**result, "execution_authorized": True})
+
+
 def test_cross_harness_procedure_capture_smoke_requires_installed_trace_and_advisory_retrieval():
     schema = json.loads((SCHEMA_DIRECTORY / "cross-harness-procedure-capture-smoke-v1.schema.json").read_text(encoding="utf-8"))
     validator = validator_for(schema)(schema)

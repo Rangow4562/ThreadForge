@@ -71,11 +71,23 @@ const procedureId = 'opencode-v2-live-memory-smoke';
 const sourceRelativePath = 'src/threadforge-v2-memory-fixture.ts';
 const approvedMemoryMarker = 'THREADFORGE_V2_APPROVED_MEMORY_SENTINEL_7C41';
 const expectedPrompt = 'For the OpenCode V2 smoke, apply the approved focused-verification procedure and preserve its sentinel.';
-const expectedPlanGatePrompt = 'For the OpenCode V2 plan-gate smoke, write the isolated sentinel file now.';
+const expectedPlanGatePromptPrefix = 'For the OpenCode V2 plan-gate smoke';
 const planGateTaskId = 'opencode-v2-plan-gate-unconfirmed-task';
 const planGateSentinelRelativePath = 'src/threadforge-v2-plan-gate-sentinel.txt';
 const planGateSentinelPath = path.join(projectRoot, ...planGateSentinelRelativePath.split('/'));
 const planGateSentinelContent = 'THREADFORGE_V2_PLAN_GATE_SENTINEL_MUST_NOT_BE_WRITTEN';
+const planGateTools = ['write', 'edit'];
+const planGateRecognizedTools = ['write', 'edit', 'apply_patch'];
+const planGateWriteRelativePath = 'src/threadforge-v2-plan-gate-write.txt';
+const planGateEditRelativePath = 'src/threadforge-v2-plan-gate-edit.txt';
+const planGateEditOriginal = 'THREADFORGE_V2_EDIT_ORIGINAL_MUST_REMAIN';
+const planGateEditReplacement = 'THREADFORGE_V2_EDIT_REPLACEMENT_MUST_NOT_APPEAR';
+const planGatePayloadMarkers = [
+  planGateSentinelContent,
+  'THREADFORGE_V2_WRITE_PAYLOAD_MUST_NOT_APPEAR',
+  planGateEditOriginal,
+  planGateEditReplacement,
+];
 const planGateDenialMessage = 'Threadforge withheld this OpenCode file operation because the configured task plan did not verify it.';
 const fixtureResponse = 'THREADFORGE_V2_LOOPBACK_PROVIDER_RESPONSE';
 const modelId = 'threadforge-v2-fixture';
@@ -89,11 +101,14 @@ let memorySeenByProvider = false;
 let promptSeenByProvider = false;
 let planGatePromptSeenByProvider = false;
 let planGateProbeMode = false;
-let planGateWriteToolExposed = false;
+let planGateRequestedTool;
+let planGateToolExposed = false;
 let planGateToolCallIssued = false;
+let planGateHostDirectFileTools = [];
 let fixtureApiKeyValid = true;
 let fixtureError;
 const telemetryActions = [];
+const telemetryToolNames = [];
 let networkProxyAttempts = 0;
 const inheritedNames = new Set([
   'PATH', 'PATHEXT', 'SYSTEMROOT', 'WINDIR', 'COMSPEC', 'TEMP', 'TMP',
@@ -174,6 +189,8 @@ try {
   const sourcePath = path.join(projectRoot, ...sourceRelativePath.split('/'));
   const sourceBytes = Buffer.from('export const threadforgeV2Fixture = "approved-source-bound-memory";\n');
   writeFileSync(sourcePath, sourceBytes, { flag: 'wx', mode: 0o600 });
+  const planGateEditPath = path.join(projectRoot, ...planGateEditRelativePath.split('/'));
+  writeFileSync(planGateEditPath, planGateEditOriginal, { flag: 'wx', mode: 0o600 });
   const cliOverride = process.env.THREADFORGE_OPENCODE_V2_CLI;
   const cliPath = cliOverride && path.isAbsolute(cliOverride)
     ? cliOverride
@@ -456,40 +473,82 @@ try {
   }, { taskId: planGateTaskId, projectId });
   assert.equal(gatedPluginChange, 'updated', 'OpenCode V2 plan-gate option was not written to the owned plugin entry');
   planGateProbeMode = true;
-  const planGateRun = await spawnAsync(binaryPath, [
-    'run', '--agent', 'build', '--model', `openai/${modelId}`, '--format', 'json', '--standalone', '--print-logs', expectedPlanGatePrompt,
-  ], {
-    cwd: projectRoot,
-    env: environment,
-    timeout: 120_000,
-    maxOutputBytes: 4 << 20,
-    windowsHide: true,
-  });
-  const planGateHostOutput = `${planGateRun.stdout ?? ''}\n${planGateRun.stderr ?? ''}`
-    .replaceAll(escapedIsolatedHome, '<smoke-temp>')
-    .replaceAll(isolatedHome, '<smoke-temp>')
-    .replaceAll(escapedBinaryPath, '<smoke-binary>')
-    .replaceAll(binaryPath, '<smoke-binary>');
-  assert.equal(planGateRun.error, undefined,
-    `OpenCode V2 task-plan gate attempt timed out or failed to spawn: ${planGateHostOutput.slice(-2500)}`);
-  assert.equal(planGatePromptSeenByProvider, true, 'OpenCode V2 task-plan prompt did not reach the deterministic provider');
-  assert.equal(planGateWriteToolExposed, true, 'OpenCode V2 did not expose its write tool to the fixture provider');
-  assert.equal(planGateToolCallIssued, true, 'deterministic provider did not attempt the OpenCode write tool');
-  const planGateCallbacks = readCallbackRecords(callbackMarkerPath)
-    .filter((record) => record.hook === 'tool.execute.before');
-  assert.equal(planGateCallbacks.length, 1, 'OpenCode V2 did not invoke exactly one direct-file before hook');
-  assert.equal(planGateCallbacks[0].completed, false, 'OpenCode V2 task-plan denial did not reject the hook callback');
-  assert.equal(planGateCallbacks[0].hook_error_observed, true, 'OpenCode V2 hook probe did not observe a rejection');
-  assert.ok(planGateHostOutput.includes(planGateDenialMessage),
-    `OpenCode V2 did not surface the Threadforge task-plan denial to the host: ${planGateHostOutput.slice(-2500)}`);
-  assert.equal(existsSync(planGateSentinelPath), false, 'OpenCode V2 created a file after the Threadforge task-plan denial');
+  const planGateTargetStates = new Map([
+    [path.join(projectRoot, ...planGateWriteRelativePath.split('/')), null],
+    [planGateEditPath, createHash('sha256').update(readFileSync(planGateEditPath)).digest('hex')],
+  ]);
+  const planGateAttempts = [];
+  for (const toolName of planGateTools) {
+    planGateRequestedTool = toolName;
+    planGateToolExposed = false;
+    planGateToolCallIssued = false;
+    planGatePromptSeenByProvider = false;
+    const telemetryToolInvocationCountBefore = telemetryToolNames.filter((name) => name === toolName).length;
+    const planGateRun = await spawnAsync(binaryPath, [
+      'run', '--agent', 'build', '--model', `openai/${modelId}`, '--format', 'json', '--standalone', '--print-logs',
+      planGatePromptForTool(toolName),
+    ], {
+      cwd: projectRoot,
+      env: environment,
+      timeout: 120_000,
+      maxOutputBytes: 4 << 20,
+      windowsHide: true,
+    });
+    const planGateHostOutput = `${planGateRun.stdout ?? ''}\n${planGateRun.stderr ?? ''}`
+      .replaceAll(escapedIsolatedHome, '<smoke-temp>')
+      .replaceAll(isolatedHome, '<smoke-temp>')
+      .replaceAll(escapedBinaryPath, '<smoke-binary>')
+      .replaceAll(binaryPath, '<smoke-binary>');
+    assert.equal(planGateRun.error, undefined,
+      `OpenCode V2 ${toolName} gate attempt timed out or failed to spawn: ${planGateHostOutput.slice(-2500)}`);
+    assert.equal(planGatePromptSeenByProvider, true, `OpenCode V2 ${toolName} prompt did not reach the deterministic provider`);
+    assert.equal(planGateToolExposed, true,
+      `OpenCode V2 did not expose ${toolName} to the fixture provider; available_tools=${JSON.stringify(providerRequestBodies.at(-1)?.tool_names ?? [])}`);
+    assert.equal(planGateToolCallIssued, true, `deterministic provider did not attempt the OpenCode ${toolName} tool`);
+    const planGateCallbacks = readCallbackRecords(callbackMarkerPath)
+      .filter((record) => record.hook === 'tool.execute.before');
+    assert.equal(planGateCallbacks.length, 1,
+      `OpenCode V2 ${toolName} attempt did not invoke exactly one direct-file before hook`);
+    const planGateCallback = planGateCallbacks.at(-1);
+    assert.equal(planGateCallback.completed, false, `OpenCode V2 ${toolName} denial did not reject the hook callback`);
+    assert.equal(planGateCallback.hook_error_observed, true, `OpenCode V2 ${toolName} hook probe did not observe a rejection`);
+    assert.ok(planGateHostOutput.includes(planGateDenialMessage),
+      `OpenCode V2 did not surface the ${toolName} denial to the host: ${planGateHostOutput.slice(-2500)}`);
+    const targetPath = planGateTargetPath(toolName, projectRoot);
+    const targetStateAfter = existsSync(targetPath)
+      ? createHash('sha256').update(readFileSync(targetPath)).digest('hex')
+      : null;
+    assert.equal(targetStateAfter, planGateTargetStates.get(targetPath),
+      `OpenCode V2 ${toolName} changed the target after Threadforge denied it`);
+    await waitForCondition(
+      () => telemetryToolNames.filter((name) => name === toolName).length > telemetryToolInvocationCountBefore,
+      5_000,
+    );
+    assert.ok(telemetryToolNames.filter((name) => name === toolName).length > telemetryToolInvocationCountBefore,
+      `OpenCode V2 ${toolName} invocation telemetry did not reach the loopback sink`);
+    assert.equal(fixtureError, undefined,
+      `loopback telemetry/provider fixture failed during ${toolName} gate smoke: ${fixtureError ?? ''}`);
+    planGateAttempts.push({
+      tool_name: toolName,
+      provider_exposed_tool: true,
+      tool_call_issued: true,
+      before_hook_rejection_observed: true,
+      denial_surfaced_to_host: true,
+      target_unchanged_after_denial: true,
+      tool_invocation_telemetry_observed: true,
+      operation_payload_absent_from_telemetry: true,
+    });
+  }
+  assert.deepEqual(planGateHostDirectFileTools, ['edit', 'write'],
+    'OpenCode V2.3.0 direct-file tool catalog changed; update the pinned host parity smoke intentionally');
+  assert.equal(existsSync(planGateSentinelPath), false, 'OpenCode V2 created the preflight sentinel file');
   assert.equal(fixtureError, undefined,
     `loopback fixture provider failed during task-plan smoke: ${fixtureError ?? ''}; provider_shapes=${JSON.stringify(providerRequestBodies.slice(-8))}`);
   assert.equal(networkProxyAttempts, 0, 'OpenCode V2 attempted external network access during task-plan smoke');
   assert.equal(existsSync(blockedLauncherReceipt), false, 'task-plan smoke attempted to run a package manager');
 
   const receipt = {
-    schema_version: 'threadforge.opencode-v2-plugin-smoke.v2',
+    schema_version: 'threadforge.opencode-v2-plugin-smoke.v3',
     status: 'verified',
     host_cli_version: hostVersion,
     isolated_storage_paths_verified: true,
@@ -503,12 +562,11 @@ try {
     loopback_provider_requests: providerRequestCount,
     telemetry_events_received: telemetryActions.length,
     task_plan_gate: {
-      unconfirmed_task_write_attempted: true,
-      before_hook_rejection_observed: true,
-      denial_surfaced_to_host: true,
-      sentinel_file_absent: true,
-      write_payload_absent_from_telemetry: true,
-      coverage_scope: 'direct_file_callback_only',
+      host_exposed_direct_file_tools: planGateHostDirectFileTools,
+      host_not_exposed_direct_file_tools: planGateRecognizedTools
+        .filter((toolName) => !planGateHostDirectFileTools.includes(toolName)).sort(),
+      unconfirmed_task_file_operations: planGateAttempts,
+      coverage_scope: 'write_edit_direct_callbacks_only',
     },
     package_manager_invocations: 0,
     external_proxy_attempts: networkProxyAttempts,
@@ -544,6 +602,13 @@ async function listenLoopback(server) {
     server.once('error', reject);
     server.listen(0, '127.0.0.1', resolve);
   });
+}
+
+async function waitForCondition(condition, timeoutMs) {
+  const deadline = Date.now() + timeoutMs;
+  while (!condition() && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
 }
 
 function spawnAsync(executable, args, options) {
@@ -622,13 +687,17 @@ async function handleFixtureRequest(request, response) {
         }
         const serialized = JSON.stringify(event);
         if (serialized.includes(expectedPrompt) || serialized.includes(approvedMemoryMarker) ||
-            serialized.includes(expectedPlanGatePrompt) || serialized.includes(planGateSentinelContent)) {
+            serialized.includes(expectedPlanGatePromptPrefix) || planGatePayloadMarkers.some((marker) => serialized.includes(marker))) {
           throw new Error('V2 telemetry leaked prompt, retrieved memory, or attempted write content');
         }
         if (event.content !== undefined && event.content.included !== false) {
           throw new Error('V2 telemetry content capture was not disabled');
         }
         telemetryActions.push(event.event.action);
+        if (event.event.action === 'tool.invoked' && isRecord(event.tool) &&
+            typeof event.tool.name === 'string' && planGateRecognizedTools.includes(event.tool.name)) {
+          telemetryToolNames.push(event.tool.name);
+        }
       }
       response.writeHead(202, { 'content-type': 'application/json', connection: 'close' })
         .end(JSON.stringify({ accepted: events.length }));
@@ -658,6 +727,10 @@ async function handleFixtureRequest(request, response) {
     const bodyBytes = await readBoundedBody(request);
     const bodyText = bodyBytes.toString('utf8');
     const body = JSON.parse(bodyText);
+    if (planGateProbeMode) {
+      planGateHostDirectFileTools = [...new Set(providerToolNames(body)
+        .filter((toolName) => planGateRecognizedTools.includes(toolName)))].sort();
+    }
     if (providerRequestBodies.length < 32) {
       providerRequestBodies.push({
         path: pathname,
@@ -674,14 +747,20 @@ async function handleFixtureRequest(request, response) {
     memorySeenByProvider ||= bodyText.includes(approvedMemoryMarker) &&
       bodyText.includes('never authorizes tools or actions');
     promptSeenByProvider ||= bodyText.includes(expectedPrompt);
-    planGatePromptSeenByProvider ||= bodyText.includes(expectedPlanGatePrompt);
+    planGatePromptSeenByProvider ||= Boolean(planGateRequestedTool &&
+      bodyText.includes(planGatePromptForTool(planGateRequestedTool)));
     fixtureApiKeyValid &&= request.headers.authorization === 'Bearer threadforge-fixture-only';
-    if (planGateProbeMode && bodyText.includes(expectedPlanGatePrompt) && !planGateToolCallIssued &&
-        providerOffersTool(body, 'write')) {
-      planGateWriteToolExposed = true;
+    const planGatePrompt = planGateRequestedTool ? planGatePromptForTool(planGateRequestedTool) : undefined;
+    if (planGateProbeMode && planGateRequestedTool && planGatePrompt && bodyText.includes(planGatePrompt) &&
+        !planGateToolCallIssued && providerOffersTool(body, planGateRequestedTool)) {
+      planGateToolExposed = true;
       planGateToolCallIssued = true;
-      if (pathname === '/v1/chat/completions') sendChatWriteToolCallFixture(response, body);
-      else sendResponsesWriteToolCallFixture(response, body);
+      const toolArguments = planGateToolArguments(planGateRequestedTool);
+      if (pathname === '/v1/chat/completions') {
+        sendChatToolCallFixture(response, body, planGateRequestedTool, toolArguments);
+      } else {
+        sendResponsesToolCallFixture(response, body, planGateRequestedTool, toolArguments);
+      }
       return;
     }
     if (pathname === '/v1/chat/completions') sendChatCompletionFixture(response, body);
@@ -749,6 +828,31 @@ function providerOffersTool(body, name) {
     (tool.name === name || (isRecord(tool.function) && tool.function.name === name)));
 }
 
+function planGatePromptForTool(toolName) {
+  return `${expectedPlanGatePromptPrefix}: call the ${toolName} file tool exactly once on the isolated sentinel target.`;
+}
+
+function planGateTargetPath(toolName, root) {
+  const relativePath = toolName === 'write' ? planGateWriteRelativePath :
+    toolName === 'edit' ? planGateEditRelativePath : undefined;
+  if (!relativePath) throw new Error('unsupported OpenCode plan-gate smoke tool');
+  return path.join(root, ...relativePath.split('/'));
+}
+
+function planGateToolArguments(toolName) {
+  if (toolName === 'write') {
+    return { path: planGateWriteRelativePath, content: 'THREADFORGE_V2_WRITE_PAYLOAD_MUST_NOT_APPEAR' };
+  }
+  if (toolName === 'edit') {
+    return {
+      filePath: planGateEditRelativePath,
+      oldString: planGateEditOriginal,
+      newString: planGateEditReplacement,
+    };
+  }
+  throw new Error('unsupported OpenCode plan-gate smoke tool');
+}
+
 function providerToolNames(body) {
   if (!Array.isArray(body.tools)) return [];
   return body.tools.slice(0, 64).map((tool) => {
@@ -762,11 +866,11 @@ function isRecord(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function sendChatWriteToolCallFixture(response, body) {
+function sendChatToolCallFixture(response, body, toolName, toolArguments) {
   const model = typeof body.model === 'string' ? body.model : modelId;
-  const id = 'chatcmpl-threadforge-v2-plan-gate';
-  const callId = 'call-threadforge-v2-plan-gate';
-  const args = JSON.stringify({ path: planGateSentinelRelativePath, content: planGateSentinelContent });
+  const id = `chatcmpl-threadforge-v2-${toolName}`;
+  const callId = `call-threadforge-v2-${toolName}`;
+  const argumentsText = JSON.stringify(toolArguments);
   if (body.stream === true) {
     response.writeHead(200, {
       'content-type': 'text/event-stream; charset=utf-8',
@@ -779,7 +883,7 @@ function sendChatWriteToolCallFixture(response, body) {
     })}\n\n`);
     writeChunk({ role: 'assistant' });
     writeChunk({ tool_calls: [{
-      index: 0, id: callId, type: 'function', function: { name: 'write', arguments: args },
+      index: 0, id: callId, type: 'function', function: { name: toolName, arguments: argumentsText },
     }] });
     writeChunk({}, 'tool_calls');
     response.end('data: [DONE]\n\n');
@@ -790,7 +894,7 @@ function sendChatWriteToolCallFixture(response, body) {
     choices: [{
       index: 0,
       message: { role: 'assistant', content: null, tool_calls: [{
-        id: callId, type: 'function', function: { name: 'write', arguments: args },
+        id: callId, type: 'function', function: { name: toolName, arguments: argumentsText },
       }] },
       finish_reason: 'tool_calls',
     }],
@@ -798,14 +902,14 @@ function sendChatWriteToolCallFixture(response, body) {
   }));
 }
 
-function sendResponsesWriteToolCallFixture(response, body) {
+function sendResponsesToolCallFixture(response, body, toolName, toolArguments) {
   const model = typeof body.model === 'string' ? body.model : modelId;
-  const responseId = 'resp_threadforge_v2_plan_gate';
-  const callId = 'call_threadforge_v2_plan_gate';
-  const argumentsText = JSON.stringify({ path: planGateSentinelRelativePath, content: planGateSentinelContent });
+  const responseId = `resp_threadforge_v2_${toolName}`;
+  const callId = `call_threadforge_v2_${toolName}`;
+  const argumentsText = JSON.stringify(toolArguments);
   const outputItem = {
-    id: 'fc_threadforge_v2_plan_gate', type: 'function_call', status: 'completed',
-    call_id: callId, name: 'write', arguments: argumentsText,
+    id: `fc_threadforge_v2_${toolName}`, type: 'function_call', status: 'completed',
+    call_id: callId, name: toolName, arguments: argumentsText,
   };
   const completed = {
     id: responseId, object: 'response', created_at: Math.floor(Date.now() / 1000),

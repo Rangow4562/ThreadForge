@@ -37,14 +37,24 @@ export async function ThreadforgeOpenCodePlugin(
   return Object.fromEntries(Object.entries(hooks).map(([name, callback]) => [name, (...args: unknown[]) => {
     const shouldRecord = callbackCount < 256;
     const callbackIndex = callbackCount++;
-    const summarize = () => {
+    const summarize = (outcome?: { completed: boolean; rejected: boolean }) => {
       if (!shouldRecord) return;
       const summary = summarizeCallback(name, args);
       summary.callback_index = callbackIndex;
+      if (name === 'tool.execute.before' && outcome) {
+        summary.callback_completed = outcome.completed;
+        summary.hook_rejection_observed = outcome.rejected;
+      }
       if (name === 'experimental.chat.messages.transform') Object.assign(summary, runtimeMatches);
       appendFileSync(callbacksMarker, `${JSON.stringify(summary)}\n`, { mode: 0o600 });
     };
     const result = callback(...args);
+    if (name === 'tool.execute.before' && result && typeof (result as Promise<unknown>).then === 'function') {
+      return Promise.resolve(result).then(
+        (value) => { summarize({ completed: true, rejected: false }); return value; },
+        (error) => { summarize({ completed: false, rejected: true }); throw error; },
+      );
+    }
     if (name === 'experimental.chat.messages.transform' && result && typeof (result as Promise<unknown>).then === 'function') {
       return Promise.resolve(result).then(() => { summarize(); });
     }
@@ -156,6 +166,11 @@ function eventContainsMemoryMarker(event: unknown, marker: string | undefined): 
 
 function summarizeCallback(name: string, args: unknown[]): Record<string, unknown> {
   const summary: Record<string, unknown> = { hook: name };
+  if (name === 'tool.execute.before') {
+    const input = isRecord(args[0]) ? args[0] : undefined;
+    const toolName = safeToken(input?.tool);
+    if (toolName) summary.tool_name = toolName;
+  }
   if (name === 'event' && isRecord(args[0]) && isRecord(args[0].event)) {
     const event = args[0].event;
     const type = safeToken(event.type);

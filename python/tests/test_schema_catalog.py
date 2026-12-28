@@ -686,6 +686,47 @@ def test_opencode_v2_plugin_smoke_v3_records_host_tools_and_requires_write_edit_
         validator.validate({**result, "execution_authorized": True})
 
 
+def test_opencode_v1_plan_gate_smoke_v1_requires_an_observed_safe_denial():
+    schema = json.loads((SCHEMA_DIRECTORY / "opencode-v1-plan-gate-smoke-v1.schema.json").read_text(encoding="utf-8"))
+    validator = validator_for(schema)(schema)
+    result = {
+        "schema_version": "threadforge.opencode-v1-plan-gate-smoke.v1",
+        "status": "verified",
+        "host_cli_version": "1.18.31",
+        "isolated_project_outside_user_home": True,
+        "pinned_tool_catalog": ["bash", "edit", "read", "write"],
+        "unconfirmed_task_write": {
+            "provider_exposed_write": True,
+            "tool_call_issued": True,
+            "before_hook_rejection_observed": True,
+            "denial_returned_to_provider": True,
+            "sentinel_file_absent": True,
+            "tool_invocation_telemetry_observed": True,
+            "operation_payload_absent_from_telemetry": True,
+        },
+        "loopback_provider_requests": 2,
+        "telemetry_events_received": 13,
+        "package_manager_invocations": 0,
+        "external_proxy_attempts": 0,
+        "real_model_invocations": 0,
+        "real_credentials_used": False,
+        "execution_authorized": False,
+    }
+    validator.validate(result)
+    for invalid in (
+        {**result, "execution_authorized": True},
+        {**result, "pinned_tool_catalog": ["read", "write", "C:/private/project"]},
+        {**result, "unconfirmed_task_write": {
+            **result["unconfirmed_task_write"], "sentinel_file_absent": False,
+        }},
+        {**result, "unconfirmed_task_write": {
+            **result["unconfirmed_task_write"], "task_id": "private-task",
+        }},
+    ):
+        with pytest.raises(ValidationError):
+            validator.validate(invalid)
+
+
 def test_cross_harness_procedure_capture_smoke_requires_installed_trace_and_advisory_retrieval():
     schema = json.loads((SCHEMA_DIRECTORY / "cross-harness-procedure-capture-smoke-v1.schema.json").read_text(encoding="utf-8"))
     validator = validator_for(schema)(schema)

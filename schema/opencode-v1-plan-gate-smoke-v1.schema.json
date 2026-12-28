@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://threadforge.dev/schema/opencode-v1-plan-gate-smoke-v1.schema.json",
+  "title": "Threadforge pinned OpenCode V1 direct-file task-plan gate smoke v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version", "status", "host_cli_version", "isolated_project_outside_user_home",
+    "pinned_tool_catalog", "unconfirmed_task_write", "loopback_provider_requests",
+    "telemetry_events_received", "package_manager_invocations", "external_proxy_attempts",
+    "real_model_invocations", "real_credentials_used", "execution_authorized"
+  ],
+  "properties": {
+    "schema_version": { "const": "threadforge.opencode-v1-plan-gate-smoke.v1" },
+    "status": { "const": "verified" },
+    "host_cli_version": { "type": "string", "pattern": "^1\\.[0-9]+\\.[0-9]+$", "maxLength": 32 },
+    "isolated_project_outside_user_home": { "const": true },
+    "pinned_tool_catalog": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 64,
+      "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_.-]{0,63}$" },
+      "contains": { "const": "write" }
+    },
+    "unconfirmed_task_write": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "provider_exposed_write", "tool_call_issued", "before_hook_rejection_observed",
+        "denial_returned_to_provider", "sentinel_file_absent", "tool_invocation_telemetry_observed",
+        "operation_payload_absent_from_telemetry"
+      ],
+      "properties": {
+        "provider_exposed_write": { "const": true },
+        "tool_call_issued": { "const": true },
+        "before_hook_rejection_observed": { "const": true },
+        "denial_returned_to_provider": { "const": true },
+        "sentinel_file_absent": { "const": true },
+        "tool_invocation_telemetry_observed": { "const": true },
+        "operation_payload_absent_from_telemetry": { "const": true }
+      }
+    },
+    "loopback_provider_requests": { "type": "integer", "minimum": 1, "maximum": 64 },
+    "telemetry_events_received": { "type": "integer", "minimum": 1, "maximum": 256 },
+    "package_manager_invocations": { "const": 0 },
+    "external_proxy_attempts": { "const": 0 },
+    "real_model_invocations": { "const": 0 },
+    "real_credentials_used": { "const": false },
+    "execution_authorized": { "const": false }
+  }
+}

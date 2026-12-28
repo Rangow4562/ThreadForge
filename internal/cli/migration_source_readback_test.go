@@ -765,7 +765,9 @@ type migrationSourceReadbackResult struct {
 }
 
 // Full independent-backup verification can be I/O-bound on large real checkouts.
-const migrationReadbackInterruptionTimeout = 10 * time.Minute
+const migrationReadbackInterruptionTimeout = 20 * time.Minute
+
+const migrationReadbackChildTestTimeout = "25m"
 
 func runConfiguredMigrationSourceReadback(t *testing.T, product migrate.Product, sourceRoot string) migrationSourceReadbackResult {
 	t.Helper()
@@ -901,7 +903,11 @@ func runConfiguredMigrationSourceReadback(t *testing.T, product migrate.Product,
 
 func interruptMigrationApplyAndVerifyAtomicRecovery(t *testing.T, migrationID, manifestPath, backupRoot, databasePath string) {
 	t.Helper()
-	command := exec.Command(os.Args[0], "-test.run=^TestMigrateApplyCLICrashChild$")
+	command := exec.Command(
+		os.Args[0],
+		"-test.run=^TestMigrateApplyCLICrashChild$",
+		"-test.timeout="+migrationReadbackChildTestTimeout,
+	)
 	command.Env = append(os.Environ(),
 		"THREADFORGE_MIGRATION_CLI_CRASH_HELPER=1",
 		"THREADFORGE_MIGRATION_CLI_MANIFEST="+manifestPath,

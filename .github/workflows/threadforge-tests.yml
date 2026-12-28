@@ -285,6 +285,12 @@ jobs:
           uv run --project python --locked --extra test --extra decisions --extra workspace go vet ./...
           python scripts/run_govulncheck.py
 
+      - name: Verify full 25,000-file migration backup boundary
+        if: matrix.python == '3.14'
+        env:
+          THREADFORGE_RUN_FULL_MIGRATION_BACKUP_BOUNDARY: '1'
+        run: go test ./pkg/migrationbackup -run '^TestScanTreeAcceptsMaximumFilesAndRejectsNextFile$' -count=1
+
       - name: Run module-wide Go race tests
         if: runner.os == 'Linux' && matrix.python == '3.11'
         shell: bash

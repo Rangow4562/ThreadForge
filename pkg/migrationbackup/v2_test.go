@@ -94,6 +94,35 @@ func TestValidateBoundsExpandedWholeTreeFileCount(t *testing.T) {
 	}
 }
 
+func TestScanTreeAcceptsMaximumFilesAndRejectsNextFile(t *testing.T) {
+	if os.Getenv("THREADFORGE_RUN_FULL_MIGRATION_BACKUP_BOUNDARY") != "1" {
+		t.Skip("run once per operating system by the dedicated CI boundary step")
+	}
+	root := t.TempDir()
+	for index := 0; index < maxFiles; index++ {
+		path := filepath.Join(root, fmt.Sprintf("file-%05d", index))
+		if err := os.WriteFile(path, nil, 0o600); err != nil {
+			t.Fatalf("create boundary fixture file %d: %v", index, err)
+		}
+	}
+
+	tree, err := scanTree(root)
+	if err != nil {
+		t.Fatalf("scan tree at the maximum file count: %v", err)
+	}
+	if len(tree.files) != maxFiles {
+		t.Fatalf("scan counted %d files, want %d", len(tree.files), maxFiles)
+	}
+
+	extraPath := filepath.Join(root, fmt.Sprintf("file-%05d", maxFiles))
+	if err := os.WriteFile(extraPath, nil, 0o600); err != nil {
+		t.Fatalf("create first over-limit fixture file: %v", err)
+	}
+	if _, err := scanTree(root); err == nil || !strings.Contains(err.Error(), "file-count limit") {
+		t.Fatalf("scan accepted or misreported a tree with %d files: %v", maxFiles+1, err)
+	}
+}
+
 func TestVerifySnapshotStreamsLargeUnimportedGitMetadataFile(t *testing.T) {
 	sourceRoot, backupRoot := backupFixture(t)
 	writeBackupFixtureFile(t, filepath.Join(sourceRoot, ".beacon", "endpoint", "logs", "runtime.jsonl"),

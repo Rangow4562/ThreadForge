@@ -1,6 +1,14 @@
 # Public release status
 
-## Current production-readiness recheck — December 28, 2026 (15:52:16 IST)
+## Current PR #46 exact-head recheck — December 28, 2026 (18:06 IST)
+
+**Threadforge is not production- or cutover-ready.** `main` remains `d365e037cca70647b174abc53c296fa4ab721647`; latest public stable release remains `v0.5.0` (November 5, 2026). PR #46 is open against `main` at exact head `2ff21113e7ba90459d6f6352ecb6e293182874c6`, and remains `BLOCKED` / `REVIEW_REQUIRED`; GitHub reports no submitted reviews and no review requests. Do not bypass the independent approval requirement.
+
+Exact-head workflow run `52295884308` is still active (GitHub summary says `queued` while individual jobs execute): 15 jobs succeeded, one failed, six are in progress, and 18 are queued. The pinned OpenCode V1/V2 Linux host-smoke job `161730546006` passed, including both asset checksum steps and the isolated V1.18.31/V2.3.0 task-plan smokes. Both Node dependency audits, workflow lint, Vector config validation, and release-source policy checks also passed. The strict Python dependency audit is the current failure; it reports the locked Pillow 13.0.0 advisory `GHSA-rr9w-vmjp-9cg9`. No suppression or incompatible lock workaround is in place. Required cross-platform suites remain in progress or queued, including macOS. The previous exact-head run `52288732975` was cancelled by branch concurrency after the new head was pushed, with four macOS standard suites still queued; its completed checks apply only to the previous SHA.
+
+The V1 host evidence is narrow: pinned OpenCode 1.18.31 exposed `write` and `edit`, both denied for an unconfirmed synthetic task; `apply_patch` was not exposed. This does not establish shell/MCP/subagent enforcement, general host parity, task efficacy, or a security boundary. Full documented product/host parity, populated-source migration and reconciliation, independent held-out efficacy/cost/no-regression evidence, legal/privacy/security/name review, release-asset correction, rollback proof, a qualifying independent review, and signed cutover approval remain open. Do not publish a release or retire legacy tools until every required gate passes.
+
+## Historical production-readiness recheck — December 28, 2026 (15:52:16 IST)
 
 **Threadforge is not production- or cutover-ready.** At the time of this December 28, 2026 recheck, live GitHub state had `main` at `d365e037cca70647b174abc53c296fa4ab721647`; the latest public stable release was `v0.5.0`, published November 5, 2026. PR #46 was open against `main` at code head `f0516e94cba75327e60b7ed9305a56d0a5de1c9e`, but remained `BLOCKED` / `REVIEW_REQUIRED`; GitHub reported no submitted reviews and no review requests. Do not bypass the independent approval requirement.
 

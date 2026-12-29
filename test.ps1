@@ -111,7 +111,7 @@ Invoke-Check -Label 'Procedure graph validation and projection fuzz (15 seconds)
     -Arguments @('test', './pkg/proceduregraph', '-run', '^$', '-fuzz=FuzzProcedureGraphValidationAndProjection', '-fuzztime=15s', '-parallel=2') `
     -WorkingDirectory $RepositoryRoot
 Invoke-Check -Label 'Go vet' -Executable 'go' -Arguments @('vet', './...') -WorkingDirectory $RepositoryRoot
-Invoke-Check -Label 'Go vulnerability scan (govulncheck v1.9.0)' -Executable 'python' `
+Invoke-Check -Label 'Go vulnerability scan (govulncheck v1.11.0)' -Executable 'python' `
     -Arguments @('scripts/run_govulncheck.py') -WorkingDirectory $RepositoryRoot
 if (Get-Command 'uv' -ErrorAction SilentlyContinue) {
     Invoke-Check -Label 'Python dependency lock freshness' -Executable 'uv' -Arguments @('lock', '--check') -WorkingDirectory (Join-Path $RepositoryRoot 'python')

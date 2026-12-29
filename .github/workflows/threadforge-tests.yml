@@ -504,6 +504,7 @@ jobs:
           # GHSA-rr9w-vmjp-9cg9 has an upstream fix merged, but no fixed release is published yet.
           # Keep the exception conditional: uv resumes failing this audit when a fixed version is available.
           # This is not a security or release-clearance approval.
+          printf 'Temporary fix-available-only audit exception (not security clearance): %s\n' 'GHSA-rr9w-vmjp-9cg9'
           uv audit --locked --preview-features audit --ignore-until-fixed GHSA-rr9w-vmjp-9cg9
 
   node-vulnerability-audit:

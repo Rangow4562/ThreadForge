@@ -507,6 +507,32 @@ jobs:
           printf 'Temporary fix-available-only audit exception (not security clearance): %s\n' 'GHSA-rr9w-vmjp-9cg9'
           uv audit --locked --preview-features audit --ignore-until-fixed GHSA-rr9w-vmjp-9cg9
 
+  python-release-vulnerability-audit:
+    name: Strict Python dependency audit (release candidates)
+    if: >-
+      (github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref_name, 'v'))
+      || (github.event_name == 'workflow_dispatch' && inputs.release_version != '' && github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Check out candidate source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Python
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.11'
+
+      - name: Require a clean audit of every locked Python extra
+        shell: bash
+        working-directory: python
+        run: |
+          python -m pip install uv==0.11.7
+          uv --version
+          uv audit --locked --preview-features audit
+
   node-vulnerability-audit:
     name: Node dependency vulnerability audit (${{ matrix.name }})
     runs-on: ubuntu-latest
@@ -626,7 +652,7 @@ jobs:
     if: >-
       (github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref_name, 'v'))
       || (github.event_name == 'workflow_dispatch' && inputs.release_version != '' && github.ref == 'refs/heads/main')
-    needs: [test, node-vulnerability-audit, elasticsearch-local-stack, workflow-lint, codeql, release-source-policy]
+    needs: [test, node-vulnerability-audit, elasticsearch-local-stack, workflow-lint, codeql, release-source-policy, python-release-vulnerability-audit]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     permissions:
@@ -841,7 +867,7 @@ jobs:
     if: >-
       (github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref_name, 'v'))
       || (github.event_name == 'workflow_dispatch' && inputs.release_version != '' && github.ref == 'refs/heads/main')
-    needs: [test, elasticsearch-local-stack, python-license-evidence, opencode-v2-plugin, vector-config-validation, python-vulnerability-audit, node-vulnerability-audit, codeql, release-source-policy]
+    needs: [test, elasticsearch-local-stack, python-license-evidence, opencode-v2-plugin, vector-config-validation, python-vulnerability-audit, python-release-vulnerability-audit, node-vulnerability-audit, codeql, release-source-policy]
     runs-on: ubuntu-latest
     timeout-minutes: 25
     permissions:
@@ -1024,7 +1050,7 @@ jobs:
     if: >-
       (github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref_name, 'v'))
       || (github.event_name == 'workflow_dispatch' && inputs.release_version != '' && github.ref == 'refs/heads/main')
-    needs: [test, node-vulnerability-audit, codeql, release-source-policy]
+    needs: [test, node-vulnerability-audit, python-release-vulnerability-audit, codeql, release-source-policy]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -1484,7 +1510,7 @@ jobs:
     if: >-
       (github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref_name, 'v'))
       || (github.event_name == 'workflow_dispatch' && inputs.release_version != '' && github.ref == 'refs/heads/main')
-    needs: [test, node-vulnerability-audit, elasticsearch-local-stack, python-license-evidence, codeql, release-source-policy]
+    needs: [test, node-vulnerability-audit, python-release-vulnerability-audit, elasticsearch-local-stack, python-license-evidence, codeql, release-source-policy]
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:

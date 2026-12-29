@@ -8,6 +8,48 @@ Snapshot creation for Beacon, AnyJev, and RRSI refuses a source root with zero e
 
 Read-only `go run ./cmd/threadforge migrate inspect --product mancode --root D:\Personal\Memory\mancode` and the corresponding `--product rrsi --root D:\Personal\Memory\rrsi` both returned `files_scanned=0`, `files_ready=0`, `records_found=0`, `records_imported=0`, and `total_source_bytes=0`, with empty-set SHA-256 `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`. `migrate sources --root` for each checkout listed only the project source; no source-set report was created. `THREADFORGE_MANCODE_SOURCE`, `MANCODE_HOME`, `THREADFORGE_RRSI_SOURCE`, and `RRSI_RUNS_DIR` were all unset. No snapshot or apply was run. These checkouts are not proof that owner-managed Mancode team/workspace state or RRSI run/evaluation data are absent elsewhere; those authoritative roots and their owners' review remain necessary before source reconciliation, rollback, or cutover can be accepted.
 
+## AnyJev actual-source migration rehearsal — December 29, 2026
+
+On Threadforge PR #46 code head `f4d0acc9ab9a95f1956aa3f9db08d6fec56017bb`, the following PowerShell commands passed in 112.126 seconds against clean AnyJev commit `795a4970b47218b7c0686cd579d691fc2cf8df2f`:
+
+```powershell
+$env:THREADFORGE_ANYJEV_SOURCE = (Resolve-Path '<path-to-clean-AnyJev-checkout>').Path
+go test ./internal/cli -run '^TestConfiguredMigrationSourceReadback$' -count=1 -v -timeout 25m
+```
+
+It reconciled 306 files (304 ready, 2 credential-path exclusions), 419 review-only records, 27,445,135 source bytes, and 24 populated format families, with zero unsupported, unconverted, unclassified, or rejected files. The production CLI exercised private snapshot creation, per-format coverage, independent temporary backup verification, interrupted-apply recovery, apply, idempotent reapply, database readback, rollback and rollback verification, and a final unchanged-source fingerprint. All Threadforge database, snapshot, and backup state was confined to the test's `t.TempDir()` and removed by test cleanup; no persistent Threadforge store was changed, raw records were not logged, and `cutover_authorized=false`. This verifies only formats in the observed AnyJev checkout, not full AnyJev product parity, benchmark execution, held-out efficacy, or cutover acceptance.
+
+Observed format-family file counts from that run (file counts, not normalized record counts):
+
+| Format family | Files |
+| --- | ---: |
+| `anyjev.classification-benchmark-json` | 43 |
+| `anyjev.classification-markdown` | 40 |
+| `anyjev.demo-games` | 5 |
+| `anyjev.demo-jev-mode` | 4 |
+| `anyjev.distillation-cache-npz` | 40 |
+| `anyjev.distillation-results` | 2 |
+| `anyjev.exit-artifact` | 8 |
+| `anyjev.exit-cascade` | 2 |
+| `anyjev.exit-depth` | 5 |
+| `anyjev.exit-jev-mode` | 5 |
+| `anyjev.exit-labels` | 1 |
+| `anyjev.exit-latency` | 8 |
+| `anyjev.head-study` | 1 |
+| `anyjev.heads-artifact-json` | 5 |
+| `anyjev.latency-benchmark-json` | 3 |
+| `anyjev.latency-markdown` | 3 |
+| `anyjev.nanojev-maze` | 7 |
+| `anyjev.paraphrase-order` | 6 |
+| `anyjev.per-item-dumps` | 20 |
+| `anyjev.synthetic-state-datasets` | 4 |
+| `anyjev.typed-benchmark-json` | 47 |
+| `anyjev.typed-markdown` | 40 |
+| `anyjev.universal-results` | 6 |
+| `anyjev.zero-label-distillation` | 1 |
+
+The 24 family counts sum to the 306 inspected files. Unsupported formats not present in this checkout remain fail-closed and require their concrete producer contract and source-backed fixtures before being considered covered.
+
 ## Actual-source migration round-trip — December 10, 2026
 
 On Threadforge PR #25 exact head `adebe941bc2e90e319d69fc8dddcc2189efd02d3`, `go test ./internal/cli -run '^TestConfiguredMigrationSourceReadback$' -count=1 -v` passed in 184.413 seconds against clean pinned Beacon `c8d56ada361eb7cb4d1eae1fe7b0e2fe69f36558` and AnyJev `795a4970b47218b7c0686cd579d691fc2cf8df2f` checkouts. Beacon reconciled one ready `.cursor/hooks.json` record (2,907 bytes). AnyJev reconciled 306 files (304 ready, 2 credential-path exclusions), 419 review-only records, 24 populated format families, and 27,445,135 source bytes. Both had zero unsupported, unconverted, unclassified, or rejected inputs. The test exercised source-format coverage, process-interruption recovery, verified independent backups, apply/idempotent reapply, database readback, rollback, and source-fingerprint preservation using temporary Threadforge homes, snapshots, databases, and backup copies; it did not modify either source checkout or a persistent Threadforge store. Imported records remain `local_pending_review`; `cutover_authorized=false`. This verifies only the observed Beacon/AnyJev revisions and formats, not full source parity, efficacy, authoritative Mancode/RRSI operational-state migration, or cutover acceptance.

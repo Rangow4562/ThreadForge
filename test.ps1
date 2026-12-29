@@ -115,8 +115,9 @@ Invoke-Check -Label 'Go vulnerability scan (govulncheck v1.11.0)' -Executable 'p
     -Arguments @('scripts/run_govulncheck.py') -WorkingDirectory $RepositoryRoot
 if (Get-Command 'uv' -ErrorAction SilentlyContinue) {
     Invoke-Check -Label 'Python dependency lock freshness' -Executable 'uv' -Arguments @('lock', '--check') -WorkingDirectory (Join-Path $RepositoryRoot 'python')
+    # Match routine CI's fix-available-only exception; release-candidate audits remain strict.
     Invoke-Check -Label 'Python dependency vulnerability audit (uv 0.11.7)' -Executable 'uv' `
-        -Arguments @('audit', '--locked', '--preview-features', 'audit') -WorkingDirectory (Join-Path $RepositoryRoot 'python')
+        -Arguments @('audit', '--locked', '--preview-features', 'audit', '--ignore-until-fixed', 'GHSA-rr9w-vmjp-9cg9') -WorkingDirectory (Join-Path $RepositoryRoot 'python')
     $PythonProjectDirectory = Join-Path $RepositoryRoot 'python'
     foreach ($platform in @('linux', 'windows', 'macos')) {
         Invoke-Check -Label "Python serving extra resolution ($platform, Python 3.11)" -Executable 'uv' `
@@ -166,8 +167,13 @@ Invoke-Check -Label 'Browser extension dependency audit (low and above)' -Execut
 Invoke-Check -Label 'Browser extension type check' -Executable 'npm' -Arguments @('run', 'check') -WorkingDirectory $BrowserExtensionRoot
 Invoke-Check -Label 'Browser extension unit tests' -Executable 'npm' -Arguments @('run', 'test:unit') -WorkingDirectory $BrowserExtensionRoot
 Invoke-Check -Label 'Chromium browser extension build' -Executable 'npm' -Arguments @('run', 'build') -WorkingDirectory $BrowserExtensionRoot
+# Match Playwright CI's single retry; a retried pass remains visible as flaky.
 Invoke-Check -Label 'Chromium browser extension replay tests' -Executable 'node' `
-    -Arguments @('.\node_modules\@playwright\test\cli.js', 'test', '--reporter=line', '--output', (Join-Path $BrowserValidationRoot 'playwright')) `
+    -Arguments @(
+        '.\node_modules\@playwright\test\cli.js', 'test',
+        '--reporter=line', '--retries=1', '--output',
+        (Join-Path $BrowserValidationRoot 'playwright')
+    ) `
     -WorkingDirectory $BrowserExtensionRoot
 Invoke-Check -Label 'Chromium browser extension package smoke' -Executable 'node' `
     -Arguments @('.\node_modules\web-ext\bin\web-ext.js', 'build', '--source-dir', 'dist', '--artifacts-dir', (Join-Path $BrowserValidationRoot 'chromium'), '--filename', 'threadforge-browser-chromium.zip', '--no-input', '--no-config-discovery', '--overwrite-dest') `

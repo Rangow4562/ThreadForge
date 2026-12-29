@@ -1,5 +1,13 @@
 # Public release status
 
+## PR #46 exact-head refresh — December 29, 2026
+
+PR #46 is open against `main` at exact head `6302315ec2a6d91385feb42fcccda9b4ac413f7b`; GitHub reports `BLOCKED` / `REVIEW_REQUIRED` with no submitted reviews or review requests. Exact-head workflow run `52453981077` completed successfully with 41 successful jobs, zero failures, and zero cancellations. The preceding code head `12663bcf029b91d5e8588b2c83da1d175d88fd46` also passed run `52444381511` attempt 2 with 41 successful jobs after retrying a macOS/Python 3.11 all-extras job that had not acquired a hosted runner. These results validate CI for their exact heads only; they do not satisfy independent review or release/cutover authorization.
+
+The Windows installed-host smoke v51 passed against code head `12663bc` with `real_model_invocations=0`; the selected-version results and limitations are recorded in [installed-host smoke details](installed-skill-smoke.md) and the [feature-parity ledger](feature-parity.md). The December 29 read-only Mancode/RRSI root recheck is recorded in [migration status](migration.md): both supplied code checkouts remain empty of eligible operational records, no snapshot/apply was run, and the corresponding operational-root environment variables are unset.
+
+The Python audit passes only because CI uses advisory-specific `--ignore-until-fixed GHSA-rr9w-vmjp-9cg9`. Pillow `13.0.0` remains locked and vulnerable; this conditional handling is neither a package fix nor security approval. Production readiness remains false: authoritative migration reconciliation/rollback, complete host/product parity, independent held-out efficacy/cost/no-regression, human legal/privacy/security/name review, release correction, rollback proof, qualifying approval, and signed cutover approval are still open. Do not publish or retire legacy tools until all gates pass.
+
 ## Pillow advisory handling — December 29, 2026
 
 On PR #46 head `9904ec729e6cabf259ad5f7d2893323b13345d94`, hosted workflow run `52442028418` was active with the strict Python dependency audit failing on Pillow `13.0.0` / [`GHSA-rr9w-vmjp-9cg9`](https://github.com/advisories/GHSA-rr9w-vmjp-9cg9). The advisory affects ImageMath integer division/modulo and currently lists no patched package version. Pillow enters the lock through the optional serving stack on Linux/Python <3.12. The maintained Threadforge Python source has no direct `PIL` or `ImageMath` import; that static result does not prove that every third-party dependency avoids the affected API.

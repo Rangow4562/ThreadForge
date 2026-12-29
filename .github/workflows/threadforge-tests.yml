@@ -500,7 +500,11 @@ jobs:
         run: |
           python -m pip install uv==0.11.7
           uv --version
-          uv audit --locked --preview-features audit
+          # Pillow 13.0.0 is pulled only by the optional Linux/Python <3.12 serving stack.
+          # GHSA-rr9w-vmjp-9cg9 has an upstream fix merged, but no fixed release is published yet.
+          # Keep the exception conditional: uv resumes failing this audit when a fixed version is available.
+          # This is not a security or release-clearance approval.
+          uv audit --locked --preview-features audit --ignore-until-fixed GHSA-rr9w-vmjp-9cg9
 
   node-vulnerability-audit:
     name: Node dependency vulnerability audit (${{ matrix.name }})

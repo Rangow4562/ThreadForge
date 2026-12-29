@@ -1,5 +1,13 @@
 # Public release status
 
+## Pillow advisory handling — December 29, 2026
+
+On PR #46 head `9904ec729e6cabf259ad5f7d2893323b13345d94`, hosted workflow run `52442028418` was active with the strict Python dependency audit failing on Pillow `13.0.0` / [`GHSA-rr9w-vmjp-9cg9`](https://github.com/advisories/GHSA-rr9w-vmjp-9cg9). The advisory affects ImageMath integer division/modulo and currently lists no patched package version. Pillow enters the lock through the optional serving stack on Linux/Python <3.12. The maintained Threadforge Python source has no direct `PIL` or `ImageMath` import; that static result does not prove that every third-party dependency avoids the affected API.
+
+Pillow maintainers merged upstream fix commit [`f1d7ae17507a9131ee5f7599dd045a6ef4d40e08`](https://github.com/python-pillow/Pillow/commit/f1d7ae17507a9131ee5f7599dd045a6ef4d40e08) on November 27, 2026, but no fixed release is available in the advisory yet. The Python audit now uses `uv audit --locked --preview-features audit --ignore-until-fixed GHSA-rr9w-vmjp-9cg9`. This is a narrowly scoped, conditional CI exception: it does not change or patch the locked Pillow package, and uv is expected to resume failing while the vulnerable version remains locked once a fixed version becomes available. A local run with this option reported no other known vulnerabilities among 281 packages. The workflow policy is regression-tested so it cannot silently become an unconditional `--ignore`.
+
+This CI exception is not vulnerability remediation, security sign-off, or production/release clearance. Keep the Pillow finding open; before production release, lock a fixed upstream release and rerun the full Python/platform matrix, or obtain an explicit security disposition for a reviewed backport. Threadforge remains not production- or cutover-ready, and `release_clearance` remains false.
+
 ## PR #46 exact-head status snapshot — December 28, 2026 (18:06 IST)
 
 **Threadforge is not production- or cutover-ready.** At this snapshot, `main` was `d365e037cca70647b174abc53c296fa4ab721647`; latest public stable release was `v0.5.0` (November 5, 2026). PR #46 was open against `main` at exact head `2ff21113e7ba90459d6f6352ecb6e293182874c6`, and remained `BLOCKED` / `REVIEW_REQUIRED`; GitHub reported no submitted reviews and no review requests. Do not bypass the independent approval requirement.

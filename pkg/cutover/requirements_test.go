@@ -585,8 +585,11 @@ func TestRequiredCIGateIncludesFullPythonOptionalExtrasMatrix(t *testing.T) {
 
 	strategy := workflowYAMLValue(allExtras, "strategy")
 	matrix := workflowYAMLValue(strategy, "matrix")
+	if workflowYAMLScalar(strategy, "max-parallel") != "2" {
+		t.Error("non-macOS Python all-extras matrix must retain two-way parallelism")
+	}
 	for key, expected := range map[string][]string{
-		"os":     {"ubuntu-latest", "windows-latest", "macos-latest"},
+		"os":     {"ubuntu-latest", "windows-latest"},
 		"python": {"3.11", "3.12", "3.13", "3.14"},
 	} {
 		actual := workflowYAMLValue(matrix, key)
@@ -659,6 +662,69 @@ func TestRequiredCIGateIncludesFullPythonOptionalExtrasMatrix(t *testing.T) {
 		t.Errorf("all-extras test selects %v, want %v", testExtras, expectedExtras)
 	}
 
+	macAllExtras := workflowYAMLValue(jobs, "python-all-extras-macos")
+	if macAllExtras == nil {
+		t.Fatal("serialized macOS Python all-extras job is missing")
+	}
+	if workflowYAMLValue(macAllExtras, "if") != nil {
+		t.Error("macOS Python all-extras validation must not be conditionally skipped")
+	}
+	if workflowYAMLScalar(macAllExtras, "runs-on") != "macos-latest" ||
+		workflowYAMLScalar(workflowYAMLValue(macAllExtras, "env"), "GOTOOLCHAIN") != "local" {
+		t.Error("macOS Python all-extras job must use macos-latest and the Go version pinned by go.mod")
+	}
+	macStrategy := workflowYAMLValue(macAllExtras, "strategy")
+	if workflowYAMLScalar(macStrategy, "max-parallel") != "1" {
+		t.Error("macOS Python all-extras profiles must run one at a time to limit arm64 runner demand")
+	}
+	macMatrix := workflowYAMLValue(macStrategy, "matrix")
+	macPython := workflowYAMLValue(macMatrix, "python")
+	if macPython == nil || macPython.Kind != yaml.SequenceNode {
+		t.Fatal("macOS Python all-extras matrix is missing its Python versions")
+	}
+	macPythonVersions := make([]string, 0, len(macPython.Content))
+	macPythonVersionSet := make(map[string]bool, len(macPython.Content))
+	for _, item := range macPython.Content {
+		macPythonVersions = append(macPythonVersions, item.Value)
+		macPythonVersionSet[item.Value] = true
+	}
+	if !sameStringSet(macPythonVersionSet, map[string]bool{"3.11": true, "3.12": true, "3.13": true, "3.14": true}) {
+		t.Errorf("macOS Python all-extras versions = %v, want all supported Python versions", macPythonVersions)
+	}
+	macPermissions := workflowYAMLValue(macAllExtras, "permissions")
+	if macPermissions == nil || macPermissions.Kind != yaml.MappingNode || workflowYAMLScalar(macPermissions, "contents") != "read" || len(macPermissions.Content) != 2 {
+		t.Error("macOS Python all-extras job must have only contents:read permission")
+	}
+	macSteps := workflowYAMLValue(macAllExtras, "steps")
+	if macSteps == nil || macSteps.Kind != yaml.SequenceNode {
+		t.Fatal("macOS Python all-extras job has no steps")
+	}
+	macGoSetupFound := false
+	var macSyncExtras, macTestExtras map[string]bool
+	for _, step := range macSteps.Content {
+		name := workflowYAMLScalar(step, "name")
+		run := workflowYAMLScalar(step, "run")
+		if name == "set up go from go.mod" {
+			macGoSetupFound = workflowYAMLScalar(step, "uses") == "actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e" &&
+				workflowYAMLScalar(workflowYAMLValue(step, "with"), "go-version-file") == "go.mod"
+		}
+		if strings.Contains(name, "set up locked all-extras") {
+			if !strings.Contains(run, "uv sync --locked") {
+				t.Error("macOS all-extras environment step must use uv sync --locked")
+			}
+			macSyncExtras = matchesToSet(extraPattern.FindAllStringSubmatch(run, -1))
+		}
+		if strings.Contains(name, "run full python suite") {
+			if !strings.Contains(run, "uv run --locked") || !strings.Contains(run, "python -m pytest -q") {
+				t.Error("macOS all-extras suite must run pytest through the locked environment")
+			}
+			macTestExtras = matchesToSet(extraPattern.FindAllStringSubmatch(run, -1))
+		}
+	}
+	if !macGoSetupFound || !sameStringSet(macSyncExtras, expectedExtras) || !sameStringSet(macTestExtras, expectedExtras) {
+		t.Errorf("macOS all-extras job must install Go and run every locked extra: go=%t sync=%v test=%v", macGoSetupFound, macSyncExtras, macTestExtras)
+	}
+
 	nodeAudit := workflowYAMLValue(jobs, "node-vulnerability-audit")
 	if nodeAudit == nil {
 		t.Fatal("required Node dependency audit job is missing")
@@ -717,15 +783,20 @@ func TestRequiredCIGateIncludesFullPythonOptionalExtrasMatrix(t *testing.T) {
 		t.Fatal("Required CI gate must declare its dependencies")
 	}
 	gateNeedsExtras := false
+	gateNeedsMacExtras := false
 	gateNeedsCodeQL := false
 	gateNeedsNodeAudit := false
 	for _, item := range needs.Content {
 		gateNeedsExtras = gateNeedsExtras || item.Value == "python-all-extras"
+		gateNeedsMacExtras = gateNeedsMacExtras || item.Value == "python-all-extras-macos"
 		gateNeedsCodeQL = gateNeedsCodeQL || item.Value == "codeql"
 		gateNeedsNodeAudit = gateNeedsNodeAudit || item.Value == "node-vulnerability-audit"
 	}
 	if !gateNeedsExtras {
 		t.Error("Required CI gate must depend on the Python all-extras job")
+	}
+	if !gateNeedsMacExtras {
+		t.Error("Required CI gate must depend on the serialized macOS Python all-extras job")
 	}
 	if !gateNeedsCodeQL {
 		t.Error("Required CI gate must depend on CodeQL security analysis")
@@ -759,6 +830,9 @@ func TestRequiredCIGateIncludesFullPythonOptionalExtrasMatrix(t *testing.T) {
 	if !strings.Contains(workflowYAMLScalar(env, "PYTHON_EXTRAS_RESULT"), "needs.python-all-extras.result") {
 		t.Error("Required CI gate must consume the all-extras job result")
 	}
+	if !strings.Contains(workflowYAMLScalar(env, "PYTHON_EXTRAS_MAC_RESULT"), "needs.python-all-extras-macos.result") {
+		t.Error("Required CI gate must consume the macOS all-extras job result")
+	}
 	if !strings.Contains(workflowYAMLScalar(env, "CODEQL_RESULT"), "needs.codeql.result") {
 		t.Error("Required CI gate must consume the CodeQL result")
 	}
@@ -768,6 +842,9 @@ func TestRequiredCIGateIncludesFullPythonOptionalExtrasMatrix(t *testing.T) {
 	run := workflowYAMLScalar(gateSteps.Content[0], "run")
 	if !strings.Contains(run, `"$python_extras_result" != "success"`) {
 		t.Error("Required CI gate must fail when the all-extras job does not succeed")
+	}
+	if !strings.Contains(run, `"$python_extras_mac_result" != "success"`) {
+		t.Error("Required CI gate must fail when the macOS all-extras job does not succeed")
 	}
 	if !strings.Contains(run, `"$codeql_result" != "success"`) {
 		t.Error("Required CI gate must fail when CodeQL does not succeed")

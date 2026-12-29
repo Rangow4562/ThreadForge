@@ -441,10 +441,55 @@ jobs:
       GOTOOLCHAIN: local
     strategy:
       fail-fast: false
-      # Keep this matrix from saturating the macOS pool alongside the required-suite matrix.
+      # Keep Linux and Windows all-extras validation parallel; macOS is serialized below.
       max-parallel: 2
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest]
+        python: ['3.11', '3.12', '3.13', '3.14']
+    permissions:
+      contents: read
+    steps:
+      - name: Check out Threadforge
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Go from go.mod
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Set up Python
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: ${{ matrix.python }}
+
+      - name: Set up locked all-extras environment
+        shell: bash
+        working-directory: python
+        run: |
+          python -m pip install uv==0.11.7
+          uv --version
+          uv lock --check
+          uv sync --locked --extra test --extra decisions --extra hf --extra serving --extra typed-data --extra evolution --extra workspace
+
+      - name: Run full Python suite with every declared extra
+        shell: bash
+        working-directory: python
+        env:
+          THREADFORGE_REQUIRE_ENGINEERING_GATEWAY_HTTP: "1"
+        run: uv run --locked --extra test --extra decisions --extra hf --extra serving --extra typed-data --extra evolution --extra workspace python -m pytest -q
+
+  python-all-extras-macos:
+    name: Python all-extras suites (macos-latest, Python ${{ matrix.python }})
+    runs-on: macos-latest
+    timeout-minutes: 60
+    env:
+      GOTOOLCHAIN: local
+    strategy:
+      fail-fast: false
+      # Serialize macOS all-extras profiles to avoid exhausting hosted arm64 runner capacity.
+      max-parallel: 1
+      matrix:
         python: ['3.11', '3.12', '3.13', '3.14']
     permissions:
       contents: read
@@ -613,7 +658,7 @@ jobs:
   required-ci:
     name: Required CI gate
     if: always()
-    needs: [test, python-all-extras, python-vulnerability-audit, node-vulnerability-audit, elasticsearch-local-stack, workflow-lint, codeql, opencode-v2-plugin, vector-config-validation, go-cross-build]
+    needs: [test, python-all-extras, python-all-extras-macos, python-vulnerability-audit, node-vulnerability-audit, elasticsearch-local-stack, workflow-lint, codeql, opencode-v2-plugin, vector-config-validation, go-cross-build]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     permissions:
@@ -624,6 +669,7 @@ jobs:
         env:
           TEST_RESULT: ${{ needs.test.result }}
           PYTHON_EXTRAS_RESULT: ${{ needs.python-all-extras.result }}
+          PYTHON_EXTRAS_MAC_RESULT: ${{ needs.python-all-extras-macos.result }}
           INGESTION_RESULT: ${{ needs.elasticsearch-local-stack.result }}
           WORKFLOW_LINT_RESULT: ${{ needs.workflow-lint.result }}
           OPENCODE_V2_RESULT: ${{ needs.opencode-v2-plugin.result }}
@@ -635,6 +681,7 @@ jobs:
         run: |
           printf 'Required suites result: %s\n' "$TEST_RESULT"
           printf 'All-extras Python suites result: %s\n' "$PYTHON_EXTRAS_RESULT"
+          printf 'All-extras macOS Python suites result: %s\n' "$PYTHON_EXTRAS_MAC_RESULT"
           printf 'Synthetic ingestion result: %s\n' "$INGESTION_RESULT"
           printf 'Workflow lint result: %s\n' "$WORKFLOW_LINT_RESULT"
           printf 'OpenCode V1/V2 plugin smoke result: %s\n' "$OPENCODE_V2_RESULT"
@@ -643,7 +690,7 @@ jobs:
           printf 'Node dependency vulnerability audit result: %s\n' "$NODE_AUDIT_RESULT"
           printf 'Go cross-platform CLI build result: %s\n' "$GO_CROSS_BUILD_RESULT"
           printf 'CodeQL security analysis result: %s\n' "$CODEQL_RESULT"
-          if [[ "$TEST_RESULT" != "success" || "$PYTHON_EXTRAS_RESULT" != "success" || "$INGESTION_RESULT" != "success" || "$WORKFLOW_LINT_RESULT" != "success" || "$CODEQL_RESULT" != "success" || "$OPENCODE_V2_RESULT" != "success" || "$VECTOR_CONFIG_RESULT" != "success" || "$PYTHON_AUDIT_RESULT" != "success" || "$NODE_AUDIT_RESULT" != "success" || "$GO_CROSS_BUILD_RESULT" != "success" ]]; then
+          if [[ "$TEST_RESULT" != "success" || "$PYTHON_EXTRAS_RESULT" != "success" || "$PYTHON_EXTRAS_MAC_RESULT" != "success" || "$INGESTION_RESULT" != "success" || "$WORKFLOW_LINT_RESULT" != "success" || "$CODEQL_RESULT" != "success" || "$OPENCODE_V2_RESULT" != "success" || "$VECTOR_CONFIG_RESULT" != "success" || "$PYTHON_AUDIT_RESULT" != "success" || "$NODE_AUDIT_RESULT" != "success" || "$GO_CROSS_BUILD_RESULT" != "success" ]]; then
             exit 1
           fi
 

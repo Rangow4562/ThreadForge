@@ -1156,6 +1156,39 @@ func TestDashboardProgressIsVersionedBoundedAndProjectScoped(t *testing.T) {
 	}
 }
 
+func TestDashboardAPIsRejectCrossOriginReads(t *testing.T) {
+	handler, _, _ := testHandler(t)
+	for _, target := range []string{
+		"/v1/dashboard",
+		"/v1/dashboard/progress?project_id=demo",
+	} {
+		t.Run(target, func(t *testing.T) {
+			request := localRequest(http.MethodGet, target, nil)
+			request.Header.Set("Origin", "http://attacker.example")
+			recorder := httptest.NewRecorder()
+			handler.ServeHTTP(recorder, request)
+			if recorder.Code != http.StatusForbidden {
+				t.Fatalf("cross-origin dashboard read status=%d want %d: %s", recorder.Code, http.StatusForbidden, recorder.Body.String())
+			}
+		})
+	}
+
+	for _, target := range []string{
+		"/v1/dashboard",
+		"/v1/dashboard/progress?project_id=demo",
+	} {
+		t.Run(target+"-same-origin", func(t *testing.T) {
+			request := localRequest(http.MethodGet, target, nil)
+			request.Header.Set("Origin", "http://127.0.0.1:4318")
+			recorder := httptest.NewRecorder()
+			handler.ServeHTTP(recorder, request)
+			if recorder.Code != http.StatusOK {
+				t.Fatalf("same-origin dashboard read status=%d want %d: %s", recorder.Code, http.StatusOK, recorder.Body.String())
+			}
+		})
+	}
+}
+
 func TestDashboardAssetsAreServedLocally(t *testing.T) {
 	handler, _, _ := testHandler(t)
 	recorder := httptest.NewRecorder()

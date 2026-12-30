@@ -246,6 +246,10 @@ func inventorySourceIncomplete(status string) bool {
 }
 
 func (h *Handler) dashboard(w http.ResponseWriter, r *http.Request) {
+	if !sameLocalOrigin(r) {
+		writeError(w, http.StatusForbidden, errors.New("dashboard reads are restricted to same-origin requests"))
+		return
+	}
 	stats, err := h.traces.DashboardStats(r.Context(), 100)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err)
@@ -303,6 +307,10 @@ func (h *Handler) dashboard(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) dashboardProgress(w http.ResponseWriter, r *http.Request) {
+	if !sameLocalOrigin(r) {
+		writeError(w, http.StatusForbidden, errors.New("dashboard progress reads are restricted to same-origin requests"))
+		return
+	}
 	projectID := strings.TrimSpace(r.URL.Query().Get("project_id"))
 	if projectID == "" {
 		writeError(w, http.StatusBadRequest, errors.New("project_id is required"))

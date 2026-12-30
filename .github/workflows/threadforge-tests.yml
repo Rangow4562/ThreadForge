@@ -239,7 +239,7 @@ jobs:
       GOTOOLCHAIN: local
     strategy:
       fail-fast: false
-      # The required and all-extras matrices share hosted macOS capacity; cap each matrix to two concurrent jobs.
+      # Limit required-suite fanout; the separate macOS all-extras job uses one runner for every Python profile.
       max-parallel: 2
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
@@ -441,7 +441,7 @@ jobs:
       GOTOOLCHAIN: local
     strategy:
       fail-fast: false
-      # Keep Linux and Windows all-extras validation parallel; macOS is serialized below.
+      # Keep Linux and Windows all-extras validation parallel; macOS profiles share one runner below.
       max-parallel: 2
       matrix:
         os: [ubuntu-latest, windows-latest]
@@ -480,17 +480,11 @@ jobs:
         run: uv run --locked --extra test --extra decisions --extra hf --extra serving --extra typed-data --extra evolution --extra workspace python -m pytest -q
 
   python-all-extras-macos:
-    name: Python all-extras suites (macos-latest, Python ${{ matrix.python }})
+    name: Python all-extras suites (macOS, Python 3.11-3.14)
     runs-on: macos-latest
-    timeout-minutes: 60
+    timeout-minutes: 180
     env:
       GOTOOLCHAIN: local
-    strategy:
-      fail-fast: false
-      # Serialize macOS all-extras profiles to avoid exhausting hosted arm64 runner capacity.
-      max-parallel: 1
-      matrix:
-        python: ['3.11', '3.12', '3.13', '3.14']
     permissions:
       contents: read
     steps:
@@ -503,26 +497,70 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      - name: Set up Python
+      - name: Set up all supported Python versions
         uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
-          python-version: ${{ matrix.python }}
+          python-version: |
+            3.11
+            3.12
+            3.13
+            3.14
 
-      - name: Set up locked all-extras environment
+      - name: Set up pinned uv and validate the lock
         shell: bash
         working-directory: python
         run: |
           python -m pip install uv==0.11.7
           uv --version
           uv lock --check
-          uv sync --locked --extra test --extra decisions --extra hf --extra serving --extra typed-data --extra evolution --extra workspace
 
-      - name: Run full Python suite with every declared extra
+      - name: Run Python 3.11 full all-extras suite
         shell: bash
         working-directory: python
         env:
           THREADFORGE_REQUIRE_ENGINEERING_GATEWAY_HTTP: "1"
-        run: uv run --locked --extra test --extra decisions --extra hf --extra serving --extra typed-data --extra evolution --extra workspace python -m pytest -q
+          UV_PROJECT_ENVIRONMENT: ${{ runner.temp }}/threadforge-python-macos-3.11
+        run: |
+          uv sync --locked --python 3.11 --extra test --extra decisions --extra hf --extra serving --extra typed-data --extra evolution --extra workspace
+          uv run --locked --python 3.11 --extra test --extra decisions --extra hf --extra serving --extra typed-data --extra evolution --extra workspace python -c 'import sys; assert sys.version_info[:2] == (3, 11), sys.version'
+          uv run --locked --python 3.11 --extra test --extra decisions --extra hf --extra serving --extra typed-data --extra evolution --extra workspace python -m pytest -q
+          rm -rf "$UV_PROJECT_ENVIRONMENT"
+
+      - name: Run Python 3.12 full all-extras suite
+        shell: bash
+        working-directory: python
+        env:
+          THREADFORGE_REQUIRE_ENGINEERING_GATEWAY_HTTP: "1"
+          UV_PROJECT_ENVIRONMENT: ${{ runner.temp }}/threadforge-python-macos-3.12
+        run: |
+          uv sync --locked --python 3.12 --extra test --extra decisions --extra hf --extra serving --extra typed-data --extra evolution --extra workspace
+          uv run --locked --python 3.12 --extra test --extra decisions --extra hf --extra serving --extra typed-data --extra evolution --extra workspace python -c 'import sys; assert sys.version_info[:2] == (3, 12), sys.version'
+          uv run --locked --python 3.12 --extra test --extra decisions --extra hf --extra serving --extra typed-data --extra evolution --extra workspace python -m pytest -q
+          rm -rf "$UV_PROJECT_ENVIRONMENT"
+
+      - name: Run Python 3.13 full all-extras suite
+        shell: bash
+        working-directory: python
+        env:
+          THREADFORGE_REQUIRE_ENGINEERING_GATEWAY_HTTP: "1"
+          UV_PROJECT_ENVIRONMENT: ${{ runner.temp }}/threadforge-python-macos-3.13
+        run: |
+          uv sync --locked --python 3.13 --extra test --extra decisions --extra hf --extra serving --extra typed-data --extra evolution --extra workspace
+          uv run --locked --python 3.13 --extra test --extra decisions --extra hf --extra serving --extra typed-data --extra evolution --extra workspace python -c 'import sys; assert sys.version_info[:2] == (3, 13), sys.version'
+          uv run --locked --python 3.13 --extra test --extra decisions --extra hf --extra serving --extra typed-data --extra evolution --extra workspace python -m pytest -q
+          rm -rf "$UV_PROJECT_ENVIRONMENT"
+
+      - name: Run Python 3.14 full all-extras suite
+        shell: bash
+        working-directory: python
+        env:
+          THREADFORGE_REQUIRE_ENGINEERING_GATEWAY_HTTP: "1"
+          UV_PROJECT_ENVIRONMENT: ${{ runner.temp }}/threadforge-python-macos-3.14
+        run: |
+          uv sync --locked --python 3.14 --extra test --extra decisions --extra hf --extra serving --extra typed-data --extra evolution --extra workspace
+          uv run --locked --python 3.14 --extra test --extra decisions --extra hf --extra serving --extra typed-data --extra evolution --extra workspace python -c 'import sys; assert sys.version_info[:2] == (3, 14), sys.version'
+          uv run --locked --python 3.14 --extra test --extra decisions --extra hf --extra serving --extra typed-data --extra evolution --extra workspace python -m pytest -q
+          rm -rf "$UV_PROJECT_ENVIRONMENT"
 
   python-vulnerability-audit:
     name: Python dependency vulnerability audit

@@ -1,6 +1,8 @@
 const form = document.querySelector('#project-form');
 const projectInput = document.querySelector('#project-id');
 const status = document.querySelector('#status');
+const liveProgressToggle = document.querySelector('#live-progress');
+const liveProgressStatus = document.querySelector('#live-progress-status');
 const scanButton = document.querySelector('#scan-security');
 const inventoryButton = document.querySelector('#scan-inventory');
 const metricCatalogButton = document.querySelector('#load-metrics');
@@ -20,6 +22,7 @@ const securityRulesButton = document.querySelector('#load-security-rules');
 const securityReviewPageSize = 100;
 let securityReviewOffset = 0;
 let securityReviewHasNextPage = false;
+let liveProgressInFlight = false;
 
 function renderCounts(target, values) {
   target.replaceChildren();
@@ -303,6 +306,38 @@ async function refresh() {
   }
 }
 
+async function refreshProjectProgress() {
+  const project = projectInput.value.trim();
+  if (!liveProgressToggle.checked || !project || liveProgressInFlight) return;
+  liveProgressInFlight = true;
+  try {
+    const query = new URLSearchParams({ project_id: project });
+    const response = await fetch(`/v1/dashboard/progress?${query.toString()}`, { headers: { accept: 'application/json' } });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || `Task progress refresh failed (${response.status}).`);
+    if (!liveProgressToggle.checked || data.schema_version !== 'threadforge.dashboard-progress.v1' || data.project_id !== project ||
+        projectInput.value.trim() !== project) return;
+    renderTasks(data.tasks, data.recent_tasks);
+    liveProgressStatus.textContent = `Updated ${new Date().toLocaleTimeString()} · selected project only · no trace rescan or model call.`;
+  } catch (error) {
+    liveProgressStatus.textContent = error instanceof Error ? error.message : 'Task progress refresh failed.';
+  } finally {
+    liveProgressInFlight = false;
+  }
+}
+
+function updateLiveProgressStatus() {
+  if (!liveProgressToggle.checked) {
+    liveProgressStatus.textContent = 'Off. Live refresh reads only the selected project\'s bounded task summary; no trace rescan or model call.';
+    return;
+  }
+  if (!projectInput.value.trim()) {
+    liveProgressStatus.textContent = 'Choose a project ID before live task progress can refresh.';
+    return;
+  }
+  liveProgressStatus.textContent = 'Enabled · updates every 30 seconds while this page is visible.';
+}
+
 async function runSecurityScan() {
   const scanStatus = document.querySelector('#security-status');
   const findings = document.querySelector('#security-findings');
@@ -569,8 +604,19 @@ async function queryMetricSeries() {
 
 form.addEventListener('submit', (event) => {
   event.preventDefault();
+  updateLiveProgressStatus();
   refresh();
 });
+liveProgressToggle.addEventListener('change', () => {
+  updateLiveProgressStatus();
+  if (liveProgressToggle.checked) refreshProjectProgress();
+});
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') refreshProjectProgress();
+});
+setInterval(() => {
+  if (document.visibilityState === 'visible') refreshProjectProgress();
+}, 30_000);
 
 scanButton.addEventListener('click', runSecurityScan);
 securityReviewButton.addEventListener('click', loadSecurityReviewHistory);

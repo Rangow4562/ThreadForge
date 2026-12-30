@@ -1113,11 +1113,55 @@ func TestLocalDashboardShowsScopedCountsWithoutTraceBodies(t *testing.T) {
 	}
 }
 
+func TestDashboardProgressIsVersionedBoundedAndProjectScoped(t *testing.T) {
+	handler, database, _ := testHandler(t)
+	stamp := time.Now().UTC().Format(time.RFC3339Nano)
+	for _, task := range []continuity.Task{
+		{SchemaVersion: continuity.SchemaVersion, ID: "progress-visible", ProjectID: "demo", Owner: "author", Title: "Visible task", Objective: "private objective", AcceptanceCriteria: []string{"private acceptance text"}, Status: continuity.TaskInProgress, Revision: 1, CreatedAt: stamp, UpdatedAt: stamp},
+		{SchemaVersion: continuity.SchemaVersion, ID: "progress-other-project", ProjectID: "other", Owner: "author", Title: "Must stay hidden", Objective: "other private objective", AcceptanceCriteria: []string{"other private acceptance text"}, Status: continuity.TaskOpen, Revision: 1, CreatedAt: stamp, UpdatedAt: stamp},
+	} {
+		if err := database.CreateTask(context.Background(), task, "author", "dashboard progress test"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, localRequest(http.MethodGet, "/v1/dashboard/progress?project_id=demo", nil))
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status %d: %s", recorder.Code, recorder.Body.String())
+	}
+	if recorder.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("progress response cache header = %q", recorder.Header().Get("Cache-Control"))
+	}
+	var response DashboardProgressResponse
+	if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
+		t.Fatal(err)
+	}
+	if response.SchemaVersion != "threadforge.dashboard-progress.v1" || response.ProjectID != "demo" ||
+		response.Tasks.Total != 1 || response.Tasks.InProgress != 1 || len(response.RecentTasks) != 1 ||
+		response.RecentTasks[0].ID != "progress-visible" || response.RecentTasks[0].Title != "Visible task" {
+		t.Fatalf("unexpected progress response: %#v", response)
+	}
+	for _, forbidden := range []string{"private objective", "private acceptance text", "Must stay hidden", "other private objective", "other private acceptance text"} {
+		if strings.Contains(recorder.Body.String(), forbidden) {
+			t.Fatalf("progress endpoint exposed %q: %s", forbidden, recorder.Body.String())
+		}
+	}
+
+	for _, path := range []string{"/v1/dashboard/progress", "/v1/dashboard/progress?project_id=" + strings.Repeat("x", 257)} {
+		bad := httptest.NewRecorder()
+		handler.ServeHTTP(bad, localRequest(http.MethodGet, path, nil))
+		if bad.Code != http.StatusBadRequest {
+			t.Fatalf("path %q status=%d want 400: %s", path, bad.Code, bad.Body.String())
+		}
+	}
+}
+
 func TestDashboardAssetsAreServedLocally(t *testing.T) {
 	handler, _, _ := testHandler(t)
 	recorder := httptest.NewRecorder()
 	handler.ServeHTTP(recorder, localRequest(http.MethodGet, "/dashboard/", nil))
 	if recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), "Threadforge local dashboard") ||
+		!strings.Contains(recorder.Body.String(), `id="live-progress"`) ||
 		!strings.Contains(recorder.Body.String(), "Run local scan") ||
 		!strings.Contains(recorder.Body.String(), `id="security-min-severity"`) ||
 		!strings.Contains(recorder.Body.String(), `id="security-session-filter"`) ||
@@ -1138,6 +1182,7 @@ func TestDashboardAssetsAreServedLocally(t *testing.T) {
 	app := httptest.NewRecorder()
 	handler.ServeHTTP(app, localRequest(http.MethodGet, "/dashboard/app.js", nil))
 	if app.Code != http.StatusOK || !strings.Contains(app.Body.String(), "securityReviewPageSize = 100") ||
+		!strings.Contains(app.Body.String(), "threadforge.dashboard-progress.v1") ||
 		!strings.Contains(app.Body.String(), "sessionFilter") || !strings.Contains(app.Body.String(), "URLSearchParams") ||
 		!strings.Contains(app.Body.String(), "/v1/metrics/catalog") || !strings.Contains(app.Body.String(), "/v1/metrics/timeseries") {
 		t.Fatalf("dashboard security filters/pagination assets unavailable: status=%d body=%q", app.Code, app.Body.String())

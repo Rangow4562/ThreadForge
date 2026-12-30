@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"embed"
 	"errors"
 	"io/fs"
@@ -28,6 +29,13 @@ type DashboardResponse struct {
 	Tasks             *store.ContinuityTaskCounts `json:"tasks,omitempty"`
 	RecentTasks       []TaskProgressItem          `json:"recent_tasks,omitempty"`
 	MigrationsByState map[string]int              `json:"migrations_by_state"`
+}
+
+type DashboardProgressResponse struct {
+	SchemaVersion string                     `json:"schema_version"`
+	ProjectID     string                     `json:"project_id"`
+	Tasks         store.ContinuityTaskCounts `json:"tasks"`
+	RecentTasks   []TaskProgressItem         `json:"recent_tasks"`
 }
 
 type TaskProgressItem struct {
@@ -261,27 +269,10 @@ func (h *Handler) dashboard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if projectID != "" {
-		taskCounts, err := h.store.TaskCounts(r.Context(), projectID)
+		taskCounts, recentTasks, err := h.projectTaskProgress(r.Context(), projectID)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, err)
 			return
-		}
-		tasks, _, err := h.store.ListTasks(r.Context(), projectID, dashboardTaskLimit, 0)
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, err)
-			return
-		}
-		recentTasks := make([]TaskProgressItem, 0, len(tasks))
-		for _, task := range tasks {
-			requirementsState := "not_recorded"
-			if task.Requirements != nil {
-				requirementsState = string(task.Requirements.Status)
-			}
-			recentTasks = append(recentTasks, TaskProgressItem{
-				ID: task.ID, Title: task.Title, Status: task.Status,
-				Requirements: requirementsState, UpdatedAt: task.UpdatedAt,
-				NextAction: task.NextAction,
-			})
 		}
 		graphs, err := h.store.ListProject(r.Context(), projectID)
 		if err != nil {
@@ -309,6 +300,53 @@ func (h *Handler) dashboard(w http.ResponseWriter, r *http.Request) {
 		response.RecentTasks = recentTasks
 	}
 	writeJSON(w, http.StatusOK, response)
+}
+
+func (h *Handler) dashboardProgress(w http.ResponseWriter, r *http.Request) {
+	projectID := strings.TrimSpace(r.URL.Query().Get("project_id"))
+	if projectID == "" {
+		writeError(w, http.StatusBadRequest, errors.New("project_id is required"))
+		return
+	}
+	if len(projectID) > 256 {
+		writeError(w, http.StatusBadRequest, errors.New("project_id exceeds 256 characters"))
+		return
+	}
+	taskCounts, recentTasks, err := h.projectTaskProgress(r.Context(), projectID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, DashboardProgressResponse{
+		SchemaVersion: "threadforge.dashboard-progress.v1",
+		ProjectID:     projectID,
+		Tasks:         taskCounts,
+		RecentTasks:   recentTasks,
+	})
+}
+
+func (h *Handler) projectTaskProgress(ctx context.Context, projectID string) (store.ContinuityTaskCounts, []TaskProgressItem, error) {
+	taskCounts, err := h.store.TaskCounts(ctx, projectID)
+	if err != nil {
+		return store.ContinuityTaskCounts{}, nil, err
+	}
+	tasks, _, err := h.store.ListTasks(ctx, projectID, dashboardTaskLimit, 0)
+	if err != nil {
+		return store.ContinuityTaskCounts{}, nil, err
+	}
+	recentTasks := make([]TaskProgressItem, 0, len(tasks))
+	for _, task := range tasks {
+		requirementsState := "not_recorded"
+		if task.Requirements != nil {
+			requirementsState = string(task.Requirements.Status)
+		}
+		recentTasks = append(recentTasks, TaskProgressItem{
+			ID: task.ID, Title: task.Title, Status: task.Status,
+			Requirements: requirementsState, UpdatedAt: task.UpdatedAt,
+			NextAction: task.NextAction,
+		})
+	}
+	return taskCounts, recentTasks, nil
 }
 
 func dashboardHandler() (http.Handler, error) {

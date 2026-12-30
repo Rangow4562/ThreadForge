@@ -128,6 +128,7 @@ func NewHandlerWithProjectStoresRulesAndInventoryRoots(procedures *store.Store, 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", h.health)
 	mux.HandleFunc("GET /v1/dashboard", h.dashboard)
+	mux.HandleFunc("GET /v1/dashboard/progress", h.dashboardProgress)
 	mux.HandleFunc("GET /v1/security/rules", h.listSecurityRules)
 	mux.HandleFunc("GET /v1/security/scan", h.securityScan)
 	mux.HandleFunc("POST /v1/security/scan", h.persistSecurityScan)

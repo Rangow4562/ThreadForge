@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://threadforge.dev/schema/dashboard-progress-v1.schema.json",
+  "title": "Threadforge project dashboard task progress v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "project_id", "tasks", "recent_tasks"],
+  "properties": {
+    "schema_version": { "const": "threadforge.dashboard-progress.v1" },
+    "project_id": { "type": "string", "minLength": 1, "maxLength": 256 },
+    "tasks": { "$ref": "#/$defs/task_counts" },
+    "recent_tasks": {
+      "type": "array",
+      "maxItems": 8,
+      "items": { "$ref": "#/$defs/task_progress" }
+    }
+  },
+  "$defs": {
+    "task_counts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["total", "open", "in_progress", "blocked", "completed", "abandoned"],
+      "properties": {
+        "total": { "type": "integer", "minimum": 0 },
+        "open": { "type": "integer", "minimum": 0 },
+        "in_progress": { "type": "integer", "minimum": 0 },
+        "blocked": { "type": "integer", "minimum": 0 },
+        "completed": { "type": "integer", "minimum": 0 },
+        "abandoned": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "task_progress": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "title", "status", "requirements_state", "updated_at"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 512 },
+        "status": { "enum": ["open", "in_progress", "blocked", "completed", "abandoned"] },
+        "requirements_state": { "enum": ["not_recorded", "draft", "clarifying", "finalized"] },
+        "updated_at": { "type": "string", "format": "date-time" },
+        "next_action": { "type": "string", "maxLength": 4096 }
+      }
+    }
+  }
+}

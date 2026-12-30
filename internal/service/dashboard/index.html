@@ -21,6 +21,8 @@
           <input id="project-id" name="project_id" maxlength="256" autocomplete="off" placeholder="e.g. repo:my-project">
           <button type="submit">Refresh</button>
         </div>
+        <label class="option-row"><input id="live-progress" type="checkbox">Refresh task progress every 30 seconds while this page is visible</label>
+        <p id="live-progress-status" class="muted" role="status">Off. Live refresh reads only the selected project's bounded task summary; no trace rescan or model call.</p>
       </form>
 
       <p id="status" role="status" aria-live="polite">Loading local status…</p>

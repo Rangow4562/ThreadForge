@@ -1,6 +1,16 @@
 # Public release status
 
-## PR #46 exact-head refresh — December 29, 2026
+## Current readiness snapshot — December 30, 2026
+
+At this snapshot, `main` is `d365e037cca70647b174abc53c296fa4ab721647`. PR #46 targets `main` at code head `373811b92bcd43274e8000d16b17cb6d952950ba`; it is `OPEN` / `BLOCKED` / `REVIEW_REQUIRED`, with no submitted reviews or review requests. Exact-head run `52691206962`, attempt 2, completed successfully with 38 successful jobs, seven pull-request-policy skips, zero failures/cancellations, and the `Required CI gate` successful. Attempt 1 had been abandoned only because macOS/Python 3.14 never acquired a runner; the failed-only retry acquired a runner and passed. This is engineering CI evidence for code head `373811b`, not approval of the documentation refresh that records this snapshot; that new head requires its own CI result.
+
+The browser lock now selects `minimatch@11.0.25`, and the Python lock selects `pyarrow@26.0.1`. The ordinary browser audit passes with zero findings; the ordinary Python audit passes using its narrow, advisory-specific Pillow exception. The locked Pillow `13.0.0` finding remains unresolved, and the strict release-candidate audit was skipped under pull-request policy. These facts do not constitute security clearance.
+
+The December 30 read-only Mancode/RRSI inspection is recorded in [migration status](migration.md): both supplied code-checkout roots yielded zero files, records, and bytes; no snapshot or apply ran; authoritative operational roots are not configured. The latest published stable release remains `v0.5.0` (November 5, 2026; five assets).
+
+Threadforge remains **not production- or cutover-ready**. Complete documented product/harness parity, owner-authoritative migrations and reconciliation, independent held-out efficacy/cost/no-regression evidence, human legal/privacy/security/license/product-name reviews, a corrected and verified release candidate, rollback rehearsal, qualifying approval, and signed cutover authorization remain open. Do not publish or retire legacy tools until every acceptance gate passes.
+
+## Historical PR #46 exact-head refresh — December 29, 2026
 
 PR #46 is open against `main` at exact head `6302315ec2a6d91385feb42fcccda9b4ac413f7b`; GitHub reports `BLOCKED` / `REVIEW_REQUIRED` with no submitted reviews or review requests. Exact-head workflow run `52453981077` completed successfully with 41 successful jobs, zero failures, and zero cancellations. The preceding code head `12663bcf029b91d5e8588b2c83da1d175d88fd46` also passed run `52444381511` attempt 2 with 41 successful jobs after retrying a macOS/Python 3.11 all-extras job that had not acquired a hosted runner. These results validate CI for their exact heads only; they do not satisfy independent review or release/cutover authorization.
 

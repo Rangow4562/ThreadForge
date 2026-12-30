@@ -4,7 +4,13 @@ Migration is deliberately a review workflow, not an automatic cutover. It never 
 
 Snapshot creation for Beacon, AnyJev, and RRSI refuses a source root with zero eligible files. Use read-only `migrate inspect` to diagnose an empty root; do not snapshot an empty code checkout as a substitute for authoritative operational data. This guard prevents an incorrect or absent source root from becoming an apparently successful empty migration. Mancode retains its empty project-root component because its source-set contract must bind that root alongside separately stored coordination workspaces; the complete discovered inventory and trusted source-authority attestation remain mandatory. Roots that contain eligible files but yield only excluded or rejected records remain represented for review, and still fail the ordinary format-coverage and source-authority acceptance gates.
 
-## Supplied Mancode/RRSI roots rechecked — December 29, 2026
+## Supplied Mancode/RRSI root inspection history
+
+### Latest read-only probe — December 30, 2026
+
+Re-running the same `migrate inspect` commands for the supplied Mancode and RRSI checkout roots again returned `files_scanned=0`, `files_ready=0`, `files_unsupported=0`, `records_found=0`, `records_imported=0`, `records_rejected=0`, and `total_source_bytes=0`; both reported the empty-set SHA-256 `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`. In the inspected shell, `THREADFORGE_MANCODE_ROOT` and `THREADFORGE_RRSI_RUNS` are unset. No snapshot or apply was run. This confirms only that the supplied code-checkout roots are empty; owner-designated operational roots and source-owner review remain necessary for migration reconciliation, backup/rollback verification, and cutover.
+
+### Earlier read-only inspection — December 29, 2026
 
 Read-only `go run ./cmd/threadforge migrate inspect --product mancode --root D:\Personal\Memory\mancode` and the corresponding `--product rrsi --root D:\Personal\Memory\rrsi` both returned `files_scanned=0`, `files_ready=0`, `records_found=0`, `records_imported=0`, and `total_source_bytes=0`, with empty-set SHA-256 `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`. `migrate sources --root` for each checkout listed only the project source; no source-set report was created. `THREADFORGE_MANCODE_SOURCE`, `MANCODE_HOME`, `THREADFORGE_RRSI_SOURCE`, and `RRSI_RUNS_DIR` were all unset. No snapshot or apply was run. These checkouts are not proof that owner-managed Mancode team/workspace state or RRSI run/evaluation data are absent elsewhere; those authoritative roots and their owners' review remain necessary before source reconciliation, rollback, or cutover can be accepted.
 

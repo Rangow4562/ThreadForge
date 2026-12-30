@@ -176,7 +176,7 @@ func Validate(report Report) error {
 		report.SourceBytes < 0 || report.SourceBytes > maxTotalBytes || report.BackupBytes < 0 || report.BackupBytes > maxTotalBytes ||
 		report.DifferentFiles < 0 || report.DifferentFiles > maxDifferentFiles ||
 		report.DifferentDirectories < 0 || report.DifferentDirectories > maxDifferentDirs ||
-		report.SnapshotSourceMismatches < 0 || report.SnapshotSourceMismatches > maxFiles ||
+		report.SnapshotSourceMismatches < 0 || report.SnapshotSourceMismatches > maxDifferentFiles ||
 		report.SharedFiles < 0 || report.SharedFiles > maxFiles {
 		return errors.New("migration backup counts exceed their bounds")
 	}

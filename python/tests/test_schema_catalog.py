@@ -3440,6 +3440,31 @@ def test_cutover_v5_requires_format_coverage_and_source_backup_verification():
         "shared_files": 0,
         "status": "verified",
     })
+    backup_v2_schema_validator = validator_for(backup_v2_schema)(backup_v2_schema)
+    maximum_source_mismatch = {
+        "schema_version": "threadforge.migration-source-backup-verification.v2",
+        "product": "beacon",
+        "source_fingerprint": "b" * 64,
+        "current_source_fingerprint": "c" * 64,
+        "snapshot_sha256": "d" * 64,
+        "source_tree_sha256": "e" * 64,
+        "backup_tree_sha256": "f" * 64,
+        "source_files": 25000,
+        "backup_files": 25000,
+        "source_directories": 1,
+        "backup_directories": 1,
+        "source_bytes": 0,
+        "backup_bytes": 0,
+        "different_files": 50000,
+        "different_directories": 0,
+        "snapshot_source_mismatches": 50000,
+        "shared_files": 0,
+        "status": "mismatch",
+    }
+    backup_v2_schema_validator.validate(maximum_source_mismatch)
+    maximum_source_mismatch["snapshot_source_mismatches"] = 50001
+    with pytest.raises(ValidationError):
+        backup_v2_schema_validator.validate(maximum_source_mismatch)
 
     coverage_schema = json.loads((SCHEMA_DIRECTORY / "migration-format-coverage-v1.schema.json").read_text(encoding="utf-8"))
     coverage_validator = validator_for(coverage_schema)(coverage_schema)

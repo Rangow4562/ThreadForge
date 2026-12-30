@@ -88,9 +88,44 @@ func TestValidateBoundsExpandedWholeTreeFileCount(t *testing.T) {
 	if err := Validate(largeMismatch); err != nil {
 		t.Fatalf("valid disjoint-tree mismatch exceeded report bounds: %v", err)
 	}
+	largeSnapshotMismatch := largeMismatch
+	largeSnapshotMismatch.DifferentFiles = 0
+	largeSnapshotMismatch.SnapshotSourceMismatches = maxDifferentFiles
+	if err := Validate(largeSnapshotMismatch); err != nil {
+		t.Fatalf("valid full-boundary snapshot mismatch receipt was rejected: %v", err)
+	}
+	largeSnapshotMismatch.SnapshotSourceMismatches++
+	if err := Validate(largeSnapshotMismatch); err == nil {
+		t.Fatal("snapshot mismatch count above the combined snapshot/current file bound was accepted")
+	}
 	largeMismatch.DifferentDirectories++
 	if err := Validate(largeMismatch); err == nil {
 		t.Fatal("directory difference count above the combined tree bound was accepted")
+	}
+}
+
+func TestSnapshotSourceMismatchCountCoversDisjointFullFileBoundary(t *testing.T) {
+	digest := strings.Repeat("a", 64)
+	snapshot := migrate.Manifest{SourceFingerprint: digest, Files: make([]migrate.FileEntry, maxFiles)}
+	current := migrate.Manifest{SourceFingerprint: strings.Repeat("b", 64), Files: make([]migrate.FileEntry, maxFiles)}
+	for index := 0; index < maxFiles; index++ {
+		snapshot.Files[index] = migrate.FileEntry{Path: fmt.Sprintf("old/file-%05d", index), SourceSHA256: digest, SourceBytes: 1, Status: "ready"}
+		current.Files[index] = migrate.FileEntry{Path: fmt.Sprintf("new/file-%05d", index), SourceSHA256: digest, SourceBytes: 1, Status: "ready"}
+	}
+
+	mismatches := snapshotSourceMismatchCount(treeState{files: map[string]fileState{}}, snapshot, current)
+	if mismatches != maxDifferentFiles {
+		t.Fatalf("full disjoint source sets produced %d snapshot mismatches, want %d", mismatches, maxDifferentFiles)
+	}
+	receipt := Report{
+		SchemaVersion: SchemaVersion, Product: string(migrate.Beacon),
+		SourceFingerprint: snapshot.SourceFingerprint, CurrentSourceFingerprint: current.SourceFingerprint,
+		SnapshotSHA256: digest, SourceTreeSHA256: digest, BackupTreeSHA256: digest,
+		SourceFiles: maxFiles, BackupFiles: maxFiles, SourceDirectories: 1, BackupDirectories: 1,
+		SnapshotSourceMismatches: mismatches, Status: "mismatch",
+	}
+	if err := Validate(receipt); err != nil {
+		t.Fatalf("full-boundary mismatch receipt failed integrity validation: %v", err)
 	}
 }
 

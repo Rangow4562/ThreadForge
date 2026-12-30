@@ -29,6 +29,9 @@ workspace = [
 ]
 test = ["build>=1.2,<2", "pip>=24,<27", "pytest>=8", "ruff==0.15.1", "jsonschema>=4.22", "referencing>=0.35", "setuptools>=84.1.0", "wheel"]
 
+[tool.uv]
+constraint-dependencies = ["pyarrow>=26.0.1,<27"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 

@@ -90,9 +90,9 @@ func TestValidateBoundsExpandedWholeTreeFileCount(t *testing.T) {
 	}
 	largeSnapshotMismatch := largeMismatch
 	largeSnapshotMismatch.DifferentFiles = 0
-	largeSnapshotMismatch.SnapshotSourceMismatches = maxDifferentFiles
+	largeSnapshotMismatch.SnapshotSourceMismatches = maxSnapshotSourceMismatches
 	if err := Validate(largeSnapshotMismatch); err != nil {
-		t.Fatalf("valid full-boundary snapshot mismatch receipt was rejected: %v", err)
+		t.Fatalf("valid full-boundary snapshot plus external-ref mismatch receipt was rejected: %v", err)
 	}
 	largeSnapshotMismatch.SnapshotSourceMismatches++
 	if err := Validate(largeSnapshotMismatch); err == nil {

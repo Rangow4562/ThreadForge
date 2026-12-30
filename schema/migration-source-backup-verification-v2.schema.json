@@ -32,7 +32,7 @@
     "backup_bytes": { "type": "integer", "minimum": 0, "maximum": 1073741824 },
     "different_files": { "type": "integer", "minimum": 0, "maximum": 50000 },
     "different_directories": { "type": "integer", "minimum": 0, "maximum": 200000 },
-    "snapshot_source_mismatches": { "type": "integer", "minimum": 0, "maximum": 50000 },
+    "snapshot_source_mismatches": { "type": "integer", "minimum": 0, "maximum": 50001 },
     "shared_files": { "type": "integer", "minimum": 0, "maximum": 25000 },
     "status": { "enum": ["verified", "mismatch"] }
   },

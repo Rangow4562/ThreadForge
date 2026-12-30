@@ -24,8 +24,11 @@ const (
 	maxEntries        = 100000
 	maxDifferentFiles = 2 * maxFiles
 	maxDifferentDirs  = 2 * maxEntries
-	maxTotalBytes     = int64(1 << 30)
-	maxTreeFileBytes  = maxTotalBytes
+	// Snapshot inventory paths can contribute up to maxDifferentFiles; Mancode
+	// verification may add one separate captured Git-ref mismatch.
+	maxSnapshotSourceMismatches = maxDifferentFiles + 1
+	maxTotalBytes               = int64(1 << 30)
+	maxTreeFileBytes            = maxTotalBytes
 )
 
 type Report struct {
@@ -176,7 +179,7 @@ func Validate(report Report) error {
 		report.SourceBytes < 0 || report.SourceBytes > maxTotalBytes || report.BackupBytes < 0 || report.BackupBytes > maxTotalBytes ||
 		report.DifferentFiles < 0 || report.DifferentFiles > maxDifferentFiles ||
 		report.DifferentDirectories < 0 || report.DifferentDirectories > maxDifferentDirs ||
-		report.SnapshotSourceMismatches < 0 || report.SnapshotSourceMismatches > maxDifferentFiles ||
+		report.SnapshotSourceMismatches < 0 || report.SnapshotSourceMismatches > maxSnapshotSourceMismatches ||
 		report.SharedFiles < 0 || report.SharedFiles > maxFiles {
 		return errors.New("migration backup counts exceed their bounds")
 	}

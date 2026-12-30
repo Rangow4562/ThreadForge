@@ -3457,12 +3457,12 @@ def test_cutover_v5_requires_format_coverage_and_source_backup_verification():
         "backup_bytes": 0,
         "different_files": 50000,
         "different_directories": 0,
-        "snapshot_source_mismatches": 50000,
+        "snapshot_source_mismatches": 50001,
         "shared_files": 0,
         "status": "mismatch",
     }
     backup_v2_schema_validator.validate(maximum_source_mismatch)
-    maximum_source_mismatch["snapshot_source_mismatches"] = 50001
+    maximum_source_mismatch["snapshot_source_mismatches"] = 50002
     with pytest.raises(ValidationError):
         backup_v2_schema_validator.validate(maximum_source_mismatch)
 

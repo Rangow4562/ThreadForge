@@ -1189,6 +1189,40 @@ func TestDashboardAPIsRejectCrossOriginReads(t *testing.T) {
 	}
 }
 
+func TestLocalDataAPIsRejectCrossOriginRequests(t *testing.T) {
+	handler, _, _ := testHandler(t)
+	cases := []struct {
+		method string
+		target string
+	}{
+		{http.MethodGet, "/v1/metrics/catalog"},
+		{http.MethodGet, "/v1/metrics/timeseries?name=gen_ai.client.token.usage"},
+		{http.MethodGet, "/v1/procedures?project_id=demo"},
+		{http.MethodGet, "/v1/procedures/approved-demo"},
+		{http.MethodGet, "/v1/tasks?project_id=demo"},
+		{http.MethodGet, "/v1/tasks/task-demo"},
+		{http.MethodGet, "/v1/tasks/task-demo/sessions"},
+		{http.MethodGet, "/v1/tasks/task-demo/entries"},
+		{http.MethodGet, "/v1/tasks/task-demo/history"},
+		{http.MethodGet, "/v1/sessions/session-demo"},
+		{http.MethodGet, "/v1/sessions/session-demo/history"},
+		{http.MethodPost, "/v1/context"},
+		{http.MethodPost, "/v2/context"},
+	}
+	for _, test := range cases {
+		t.Run(test.method+" "+test.target, func(t *testing.T) {
+			request := localRequest(test.method, test.target, strings.NewReader("{}"))
+			request.Header.Set("Origin", "http://attacker.example")
+			recorder := httptest.NewRecorder()
+			handler.ServeHTTP(recorder, request)
+			if recorder.Code != http.StatusForbidden {
+				t.Fatalf("cross-origin %s %s returned %d, want %d: %s", test.method, test.target,
+					recorder.Code, http.StatusForbidden, recorder.Body.String())
+			}
+		})
+	}
+}
+
 func TestDashboardAssetsAreServedLocally(t *testing.T) {
 	handler, _, _ := testHandler(t)
 	recorder := httptest.NewRecorder()

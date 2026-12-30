@@ -141,19 +141,19 @@ func NewHandlerWithProjectStoresRulesAndInventoryRoots(procedures *store.Store, 
 	mux.HandleFunc("POST /v1/logs", h.ingestOTLPLogs)
 	mux.HandleFunc("POST /v1/traces", h.ingestOTLPTraces)
 	mux.HandleFunc("POST /v1/metrics", h.ingestOTLPMetrics)
-	mux.HandleFunc("GET /v1/metrics/catalog", h.metricCatalog)
-	mux.HandleFunc("GET /v1/metrics/timeseries", h.metricTimeSeries)
-	mux.HandleFunc("GET /v1/procedures", h.listProcedures)
-	mux.HandleFunc("GET /v1/procedures/{id}", h.getProcedure)
-	mux.HandleFunc("GET /v1/tasks", h.listTasks)
-	mux.HandleFunc("GET /v1/tasks/{id}", h.getTask)
-	mux.HandleFunc("GET /v1/tasks/{id}/sessions", h.listTaskSessions)
-	mux.HandleFunc("GET /v1/tasks/{id}/entries", h.listTaskEntries)
-	mux.HandleFunc("GET /v1/tasks/{id}/history", h.taskHistory)
-	mux.HandleFunc("GET /v1/sessions/{id}", h.getSession)
-	mux.HandleFunc("GET /v1/sessions/{id}/history", h.sessionHistory)
-	mux.HandleFunc("POST /v1/context", h.contextV1)
-	mux.HandleFunc("POST /v2/context", h.contextV2)
+	mux.HandleFunc("GET /v1/metrics/catalog", requireSameLocalOrigin(h.metricCatalog))
+	mux.HandleFunc("GET /v1/metrics/timeseries", requireSameLocalOrigin(h.metricTimeSeries))
+	mux.HandleFunc("GET /v1/procedures", requireSameLocalOrigin(h.listProcedures))
+	mux.HandleFunc("GET /v1/procedures/{id}", requireSameLocalOrigin(h.getProcedure))
+	mux.HandleFunc("GET /v1/tasks", requireSameLocalOrigin(h.listTasks))
+	mux.HandleFunc("GET /v1/tasks/{id}", requireSameLocalOrigin(h.getTask))
+	mux.HandleFunc("GET /v1/tasks/{id}/sessions", requireSameLocalOrigin(h.listTaskSessions))
+	mux.HandleFunc("GET /v1/tasks/{id}/entries", requireSameLocalOrigin(h.listTaskEntries))
+	mux.HandleFunc("GET /v1/tasks/{id}/history", requireSameLocalOrigin(h.taskHistory))
+	mux.HandleFunc("GET /v1/sessions/{id}", requireSameLocalOrigin(h.getSession))
+	mux.HandleFunc("GET /v1/sessions/{id}/history", requireSameLocalOrigin(h.sessionHistory))
+	mux.HandleFunc("POST /v1/context", requireSameLocalOrigin(h.contextV1))
+	mux.HandleFunc("POST /v2/context", requireSameLocalOrigin(h.contextV2))
 	dashboard, err := dashboardHandler()
 	if err != nil {
 		panic(err)
@@ -278,6 +278,16 @@ func (h *Handler) runSecurityScan(w http.ResponseWriter, r *http.Request, persis
 func sameLocalOrigin(r *http.Request) bool {
 	origin := strings.TrimSpace(r.Header.Get("Origin"))
 	return origin == "" || origin == "http://"+r.Host
+}
+
+func requireSameLocalOrigin(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !sameLocalOrigin(r) {
+			writeError(w, http.StatusForbidden, errors.New("local API data is restricted to same-origin requests"))
+			return
+		}
+		next(w, r)
+	}
 }
 
 func (h *Handler) listSecurityFindingReviews(w http.ResponseWriter, r *http.Request) {

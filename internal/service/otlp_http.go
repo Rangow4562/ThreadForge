@@ -26,7 +26,7 @@ const (
 
 func parseOTLPEncoding(header string) (otlpEncoding, error) {
 	if strings.TrimSpace(header) == "" {
-		return otlpJSON, nil
+		return otlpJSON, errors.New("OTLP content type is required")
 	}
 	mediaType, _, err := mime.ParseMediaType(header)
 	if err != nil {

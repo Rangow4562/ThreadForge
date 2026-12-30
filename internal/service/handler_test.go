@@ -53,6 +53,9 @@ func testHandler(t *testing.T) (http.Handler, *store.Store, *traces.Store) {
 func localRequest(method, target string, body io.Reader) *http.Request {
 	request := httptest.NewRequest(method, target, body)
 	request.Host = "127.0.0.1:4318"
+	if method == http.MethodPost {
+		request.Header.Set("Content-Type", "application/json")
+	}
 	return request
 }
 
@@ -583,6 +586,43 @@ func TestEventEndpointRedactsAndPersistsLocally(t *testing.T) {
 	}
 }
 
+func TestEventEndpointRejectsCrossOriginWrites(t *testing.T) {
+	handler, _, traceStore := testHandler(t)
+	event := beacon.NewEvent(beacon.NewEventOptions{
+		Action: "prompt.submitted", Harness: beacon.HarnessInfo{Name: "untrusted-web-page"},
+		Message: "poisoned trace must not be stored",
+	})
+	body, err := json.Marshal(event)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	crossOrigin := localRequest(http.MethodPost, "/v1/events", bytes.NewReader(body))
+	crossOrigin.Header.Set("Content-Type", "text/plain")
+	crossOrigin.Header.Set("Origin", "http://attacker.example")
+	rejected := httptest.NewRecorder()
+	handler.ServeHTTP(rejected, crossOrigin)
+	if rejected.Code != http.StatusForbidden {
+		t.Fatalf("cross-origin simple event write returned %d, want %d: %s", rejected.Code, http.StatusForbidden, rejected.Body.String())
+	}
+	stored, err := os.ReadFile(traceStore.Path())
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	if strings.TrimSpace(string(stored)) != "" {
+		t.Fatalf("cross-origin event was persisted despite rejection: %s", stored)
+	}
+
+	local := localRequest(http.MethodPost, "/v1/events", bytes.NewReader(body))
+	local.Header.Set("Content-Type", "text/plain")
+	local.Header.Set("Origin", "http://127.0.0.1:4318")
+	accepted := httptest.NewRecorder()
+	handler.ServeHTTP(accepted, local)
+	if accepted.Code != http.StatusAccepted {
+		t.Fatalf("same-origin local event write returned %d, want %d: %s", accepted.Code, http.StatusAccepted, accepted.Body.String())
+	}
+}
+
 func TestClaudeHookAdapterEventsMatchCanonicalIntakeContract(t *testing.T) {
 	handler, _, traceStore := testHandler(t)
 	body := `[
@@ -991,6 +1031,17 @@ func TestOTLPProtobufAndGzipLogsAreAcceptedWithProtocolResponses(t *testing.T) {
 
 func TestOTLPBodyRejectsInvalidContentTypeAndGzipExpansion(t *testing.T) {
 	handler, _, traceStore := testHandler(t)
+	for _, target := range []string{"/v1/logs", "/v1/traces", "/v1/metrics"} {
+		request := localRequest(http.MethodPost, target, strings.NewReader(`{}`))
+		request.Header.Del("Content-Type")
+		recorder := httptest.NewRecorder()
+		handler.ServeHTTP(recorder, request)
+		if recorder.Code != http.StatusUnsupportedMediaType {
+			t.Fatalf("missing OTLP content type for %s returned %d, want %d: %s", target,
+				recorder.Code, http.StatusUnsupportedMediaType, recorder.Body.String())
+		}
+	}
+
 	request := localRequest(http.MethodPost, "/v1/logs", strings.NewReader("{}"))
 	request.Header.Set("Content-Type", "text/plain")
 	recorder := httptest.NewRecorder()

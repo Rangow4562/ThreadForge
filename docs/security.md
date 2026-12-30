@@ -1,5 +1,9 @@
 # Local threat-rule scan
 
+## Loopback telemetry intake boundary
+
+`POST /v1/events` rejects a supplied `Origin` that does not match the loopback request host before reading or persisting the event. Requests without `Origin` remain supported for local native adapters; the outer HTTP middleware still rejects non-loopback `Host` values. This prevents a cross-origin web page from using a simple `text/plain` POST to add poisoned events to the local trace, but it is defense in depth rather than authentication against local processes. OTLP `POST /v1/logs`, `/v1/traces`, and `/v1/metrics` require an explicit `Content-Type` of `application/json` or `application/x-protobuf`; missing and unsupported media types return 415 before decoding or writing. The browser extension continues to use the explicit JSON OTLP transport. Tests verify no cross-origin event is persisted and missing OTLP media types fail on every signal route.
+
 ## GitHub dependency and repository automation
 
 Read-only GitHub API audit on **November 14, 2026** confirmed vulnerability alerts, secret scanning, and push protection are enabled. Automated Dependabot security fixes were initially disabled; they were enabled through the repository settings API and read back as `enabled=true, paused=false`. The tracked `.github/dependabot.yml` configures weekly version-update checks for GitHub Actions, Go modules, three npm project directories, the Engineering Docker image, and the Python uv lock. Non-major updates are grouped; major updates remain separate pull requests. Repository auto-merge is disabled. Secret-scanning generic-pattern detection and validity checks are also disabled.

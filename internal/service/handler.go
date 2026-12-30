@@ -137,7 +137,7 @@ func NewHandlerWithProjectStoresRulesAndInventoryRoots(procedures *store.Store, 
 	mux.HandleFunc("GET /v1/security/finding-reviews/{fingerprint}/history", h.securityFindingReviewHistory)
 	mux.HandleFunc("POST /v1/inventory/scan", h.inventoryScan)
 	mux.HandleFunc("POST /v2/inventory/scan", h.inventoryScanDetails)
-	mux.HandleFunc("POST /v1/events", h.ingestEvents)
+	mux.HandleFunc("POST /v1/events", requireSameLocalOrigin(h.ingestEvents))
 	mux.HandleFunc("POST /v1/logs", h.ingestOTLPLogs)
 	mux.HandleFunc("POST /v1/traces", h.ingestOTLPTraces)
 	mux.HandleFunc("POST /v1/metrics", h.ingestOTLPMetrics)

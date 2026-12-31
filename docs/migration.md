@@ -4,6 +4,22 @@ Migration is deliberately a review workflow, not an automatic cutover. It never 
 
 Snapshot creation for Beacon, AnyJev, and RRSI refuses a source root with zero eligible files. Use read-only `migrate inspect` to diagnose an empty root; do not snapshot an empty code checkout as a substitute for authoritative operational data. This guard prevents an incorrect or absent source root from becoming an apparently successful empty migration. Mancode retains its empty project-root component because its source-set contract must bind that root alongside separately stored coordination workspaces; the complete discovered inventory and trusted source-authority attestation remain mandatory. Roots that contain eligible files but yield only excluded or rejected records remain represented for review, and still fail the ordinary format-coverage and source-authority acceptance gates.
 
+## Current PR #46 source-backed migration rerun — December 31, 2026
+
+On Threadforge head `863383c1eaba5fde7fec6a7bc4acbced4d9bb3cb`, the configured production readback test passed against clean Beacon commit `c8d56ada361eb7cb4d1eae1fe7b0e2fe69f36558` and clean AnyJev commit `795a4970b47218b7c0686cd579d691fc2cf8df2f`:
+
+```powershell
+$env:THREADFORGE_BEACON_SOURCE = 'D:\Personal\Memory\agent-beacon'
+$env:THREADFORGE_ANYJEV_SOURCE = 'D:\Personal\Memory\AnyJev'
+go test -timeout=50m ./internal/cli -run '^TestConfiguredMigrationSourceReadback$' -count=1 -v
+```
+
+The full test passed in 689.496 seconds. Beacon reconciled one ready `beacon.endpoint-cursor` record (2,907 source bytes, zero credential-path exclusions, zero unconverted files); its product subtest took 590.51 seconds. AnyJev reconciled 306 files (304 ready, 2 credential-path exclusions), 419 review-only records, 27,445,135 source bytes, and all 24 populated format families with zero unsupported, unclassified, unconverted, or rejected inputs; its subtest took 98.59 seconds. Both products passed private snapshot creation, complete format coverage, independent backup verification, interrupted-apply recovery, apply and idempotent reapply, SQLite readback, rollback and rollback verification, and the final unchanged-source fingerprint check. All Threadforge state was under each test's `t.TempDir()`; neither source worktree changed, no persistent Threadforge store was written, imported records remain `local_pending_review`, and `cutover_authorized=false`.
+
+This rerun validates backup/migration behavior on the current code head for the formats actually present in these Beacon and AnyJev checkouts. It does not establish full product or harness parity, complete AnyJev producer coverage, independent held-out efficacy, authoritative Mancode/RRSI operational-state migration, or cutover acceptance.
+
+Fresh read-only `migrate inspect` calls on the same head for the supplied Mancode and RRSI code-checkout roots returned zero scanned files, records, and source bytes, with the empty-set SHA-256 `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`. No snapshot or apply was run for either product. These roots are not substitutes for the owner-designated Mancode team/workspace state or RRSI runs/evaluation data; those authoritative roots and source-owner review are still required.
+
 ## Supplied Mancode/RRSI root inspection history
 
 ### Latest read-only probe — December 30, 2026

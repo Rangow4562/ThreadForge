@@ -613,6 +613,138 @@ def test_opencode_v2_plugin_smoke_v2_requires_host_surfaced_task_plan_denial():
         validator.validate({**result, "task_plan_gate": {**result["task_plan_gate"], "task_id": "private-task"}})
 
 
+def test_opencode_v2_plugin_smoke_v3_records_host_tools_and_requires_write_edit_denials():
+    schema = json.loads((SCHEMA_DIRECTORY / "opencode-v2-plugin-smoke-v3.schema.json").read_text(encoding="utf-8"))
+    validator = validator_for(schema)(schema)
+    def operation(name):
+        return {
+            "tool_name": name,
+            "provider_exposed_tool": True,
+            "tool_call_issued": True,
+            "before_hook_rejection_observed": True,
+            "denial_surfaced_to_host": True,
+            "target_unchanged_after_denial": True,
+            "tool_invocation_telemetry_observed": True,
+            "operation_payload_absent_from_telemetry": True,
+        }
+    result = {
+        "schema_version": "threadforge.opencode-v2-plugin-smoke.v3",
+        "status": "verified",
+        "host_cli_version": "opencode v2.3.0",
+        "isolated_storage_paths_verified": True,
+        "agent_config_free_temp_ancestors_verified": True,
+        "real_user_home_path_in_host_logs": False,
+        "approved_fixture_procedure_readback_verified": True,
+        "project_plugin_setup_invoked": True,
+        "registered_hooks": ["session.prompt", "session.context", "tool.execute.before", "tool.execute.after"],
+        "context_hook_invoked_with_memory": True,
+        "retrieved_memory_received_by_loopback_provider": True,
+        "loopback_provider_requests": 7,
+        "telemetry_events_received": 5,
+        "task_plan_gate": {
+            "host_exposed_direct_file_tools": ["edit", "write"],
+            "host_not_exposed_direct_file_tools": ["apply_patch"],
+            "unconfirmed_task_file_operations": [operation("write"), operation("edit")],
+            "coverage_scope": "write_edit_direct_callbacks_only",
+        },
+        "package_manager_invocations": 0,
+        "external_proxy_attempts": 0,
+        "real_model_invocations": 0,
+        "real_credentials_used": False,
+        "execution_authorized": False,
+    }
+    validator.validate(result)
+    with pytest.raises(ValidationError):
+        validator.validate({**result, "task_plan_gate": {
+            **result["task_plan_gate"],
+            "unconfirmed_task_file_operations": [operation("write")],
+        }})
+    with pytest.raises(ValidationError):
+        validator.validate({**result, "task_plan_gate": {
+            **result["task_plan_gate"],
+            "unconfirmed_task_file_operations": [operation("write"), operation("apply_patch")],
+        }})
+    with pytest.raises(ValidationError):
+        validator.validate({**result, "task_plan_gate": {
+            **result["task_plan_gate"],
+            "unconfirmed_task_file_operations": [
+                operation("write"),
+                {**operation("edit"), "target_unchanged_after_denial": False},
+            ],
+        }})
+    with pytest.raises(ValidationError):
+        validator.validate({**result, "task_plan_gate": {
+            **result["task_plan_gate"],
+            "host_exposed_direct_file_tools": ["write", "edit", "apply_patch"],
+        }})
+    with pytest.raises(ValidationError):
+        validator.validate({**result, "task_plan_gate": {
+            **result["task_plan_gate"],
+            "host_not_exposed_direct_file_tools": [],
+        }})
+    with pytest.raises(ValidationError):
+        validator.validate({**result, "execution_authorized": True})
+
+
+def test_opencode_v1_plan_gate_smoke_v1_requires_an_observed_safe_denial():
+    schema = json.loads((SCHEMA_DIRECTORY / "opencode-v1-plan-gate-smoke-v1.schema.json").read_text(encoding="utf-8"))
+    validator = validator_for(schema)(schema)
+    def operation(name):
+        return {
+            "tool_name": name,
+            "provider_exposed_tool": True,
+            "tool_call_issued": True,
+            "before_hook_rejection_observed": True,
+            "denial_returned_to_provider": True,
+            "target_unchanged_after_denial": True,
+            "tool_invocation_telemetry_observed": True,
+            "operation_payload_absent_from_telemetry": True,
+        }
+    result = {
+        "schema_version": "threadforge.opencode-v1-plan-gate-smoke.v1",
+        "status": "verified",
+        "host_cli_version": "1.18.31",
+        "isolated_project_outside_user_home": True,
+        "pinned_tool_catalog": ["bash", "edit", "read", "write"],
+        "task_plan_gate": {
+            "host_exposed_direct_file_tools": ["edit", "write"],
+            "host_not_exposed_direct_file_tools": ["apply_patch"],
+            "unconfirmed_task_file_operations": [operation("write"), operation("edit")],
+            "coverage_scope": "write_edit_direct_callbacks_only",
+        },
+        "loopback_provider_requests": 4,
+        "telemetry_events_received": 17,
+        "package_manager_invocations": 0,
+        "external_proxy_attempts": 0,
+        "real_model_invocations": 0,
+        "real_credentials_used": False,
+        "execution_authorized": False,
+    }
+    validator.validate(result)
+    for invalid in (
+        {**result, "execution_authorized": True},
+        {**result, "pinned_tool_catalog": ["read", "write", "C:/private/project"]},
+        {**result, "task_plan_gate": {
+            **result["task_plan_gate"], "host_exposed_direct_file_tools": ["write"],
+        }},
+        {**result, "task_plan_gate": {
+            **result["task_plan_gate"], "host_not_exposed_direct_file_tools": [],
+        }},
+        {**result, "task_plan_gate": {
+            **result["task_plan_gate"],
+            "unconfirmed_task_file_operations": [
+                operation("write"), {**operation("edit"), "target_unchanged_after_denial": False},
+            ],
+        }},
+        {**result, "task_plan_gate": {
+            **result["task_plan_gate"],
+            "unconfirmed_task_file_operations": [operation("write"), {**operation("edit"), "task_id": "private-task"}],
+        }},
+    ):
+        with pytest.raises(ValidationError):
+            validator.validate(invalid)
+
+
 def test_cross_harness_procedure_capture_smoke_requires_installed_trace_and_advisory_retrieval():
     schema = json.loads((SCHEMA_DIRECTORY / "cross-harness-procedure-capture-smoke-v1.schema.json").read_text(encoding="utf-8"))
     validator = validator_for(schema)(schema)
@@ -3286,6 +3418,53 @@ def test_cutover_v5_requires_format_coverage_and_source_backup_verification():
         "shared_files": 0,
         "status": "verified",
     })
+
+    backup_v2_schema = json.loads((SCHEMA_DIRECTORY / "migration-source-backup-verification-v2.schema.json").read_text(encoding="utf-8"))
+    validator_for(backup_v2_schema)(backup_v2_schema).validate({
+        "schema_version": "threadforge.migration-source-backup-verification.v2",
+        "product": "beacon",
+        "source_fingerprint": "b" * 64,
+        "current_source_fingerprint": "b" * 64,
+        "snapshot_sha256": "c" * 64,
+        "source_tree_sha256": "e" * 64,
+        "backup_tree_sha256": "e" * 64,
+        "source_files": 1,
+        "backup_files": 1,
+        "source_directories": 3,
+        "backup_directories": 3,
+        "source_bytes": 1,
+        "backup_bytes": 1,
+        "different_files": 0,
+        "different_directories": 0,
+        "snapshot_source_mismatches": 0,
+        "shared_files": 0,
+        "status": "verified",
+    })
+    backup_v2_schema_validator = validator_for(backup_v2_schema)(backup_v2_schema)
+    maximum_source_mismatch = {
+        "schema_version": "threadforge.migration-source-backup-verification.v2",
+        "product": "beacon",
+        "source_fingerprint": "b" * 64,
+        "current_source_fingerprint": "c" * 64,
+        "snapshot_sha256": "d" * 64,
+        "source_tree_sha256": "e" * 64,
+        "backup_tree_sha256": "f" * 64,
+        "source_files": 25000,
+        "backup_files": 25000,
+        "source_directories": 1,
+        "backup_directories": 1,
+        "source_bytes": 0,
+        "backup_bytes": 0,
+        "different_files": 50000,
+        "different_directories": 0,
+        "snapshot_source_mismatches": 50001,
+        "shared_files": 0,
+        "status": "mismatch",
+    }
+    backup_v2_schema_validator.validate(maximum_source_mismatch)
+    maximum_source_mismatch["snapshot_source_mismatches"] = 50002
+    with pytest.raises(ValidationError):
+        backup_v2_schema_validator.validate(maximum_source_mismatch)
 
     coverage_schema = json.loads((SCHEMA_DIRECTORY / "migration-format-coverage-v1.schema.json").read_text(encoding="utf-8"))
     coverage_validator = validator_for(coverage_schema)(coverage_schema)

@@ -7443,7 +7443,7 @@ func (migrationProgressBarrierWriter) Write(data []byte) (int, error) {
 		}
 		os.Exit(migrationCrashHelperExitCode)
 	}
-	return len(data), nil
+	return os.Stderr.Write(data)
 }
 
 func waitForMigrationCrashHelperExit(t *testing.T, command *exec.Cmd) {

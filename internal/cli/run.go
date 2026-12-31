@@ -3433,9 +3433,10 @@ func applyMigration(args []string, stdout, stderr io.Writer) int {
 	}
 	if backupVerification.Status != "verified" {
 		_, _ = fmt.Fprintf(stderr,
-			"migration refused because source backup does not match snapshot (different_files=%d snapshot_source_mismatches=%d shared_files=%d source_files=%d backup_files=%d)\n",
-			backupVerification.DifferentFiles, backupVerification.SnapshotSourceMismatches,
-			backupVerification.SharedFiles, backupVerification.SourceFiles, backupVerification.BackupFiles)
+			"migration refused because source backup does not match snapshot (different_files=%d different_directories=%d snapshot_source_mismatches=%d shared_files=%d source_files=%d backup_files=%d source_directories=%d backup_directories=%d)\n",
+			backupVerification.DifferentFiles, backupVerification.DifferentDirectories, backupVerification.SnapshotSourceMismatches,
+			backupVerification.SharedFiles, backupVerification.SourceFiles, backupVerification.BackupFiles,
+			backupVerification.SourceDirectories, backupVerification.BackupDirectories)
 		return 1
 	}
 	procedureStore, err := store.Open(paths.SQLite)

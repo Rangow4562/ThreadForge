@@ -16,10 +16,10 @@ hf = [
     "numpy>=1.24",
     "torch>=2.3; python_version < '3.12'",
     "torch>=2.15; python_version >= '3.12'",
-    "transformers>=4.53",
+    "transformers>=5.25.0,<6",
     "safetensors>=0.4",
 ]
-serving = ["vllm>=0.32,<1; python_version < '3.12' and sys_platform == 'linux'", "transformers>=4.53"]
+serving = ["vllm>=0.32,<1; python_version < '3.12' and sys_platform == 'linux'", "transformers>=5.25.0,<6"]
 typed-data = ["datasets>=2.20"]
 evolution = ["anthropic[vertex]>=0.40", "litellm>=1.50", "pydantic>=2.0"]
 workspace = [
@@ -28,6 +28,9 @@ workspace = [
     "pymupdf>=1.24", "uvicorn>=0.30", "datadog-api-client>=2.0,<3.0",
 ]
 test = ["build>=1.2,<2", "pip>=24,<27", "pytest>=8", "ruff==0.15.1", "jsonschema>=4.22", "referencing>=0.35", "setuptools>=84.1.0", "wheel"]
+
+[tool.uv]
+constraint-dependencies = ["pyarrow>=26.0.1,<27"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

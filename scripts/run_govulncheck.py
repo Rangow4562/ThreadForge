@@ -12,7 +12,7 @@ from typing import TextIO
 
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
-COMMAND = ["go", "run", "golang.org/x/vuln/cmd/govulncheck@v1.9.0", "./..."]
+COMMAND = ["go", "run", "golang.org/x/vuln/cmd/govulncheck@v1.11.0", "./..."]
 MAX_ATTEMPTS = 3
 RETRY_DELAYS_SECONDS = (5, 10)
 FETCH_ERROR_PREFIX = "govulncheck: fetching vulnerabilities:"

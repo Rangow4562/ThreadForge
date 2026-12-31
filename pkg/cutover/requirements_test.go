@@ -585,8 +585,11 @@ func TestRequiredCIGateIncludesFullPythonOptionalExtrasMatrix(t *testing.T) {
 
 	strategy := workflowYAMLValue(allExtras, "strategy")
 	matrix := workflowYAMLValue(strategy, "matrix")
+	if workflowYAMLScalar(strategy, "max-parallel") != "2" {
+		t.Error("non-macOS Python all-extras matrix must retain two-way parallelism")
+	}
 	for key, expected := range map[string][]string{
-		"os":     {"ubuntu-latest", "windows-latest", "macos-latest"},
+		"os":     {"ubuntu-latest", "windows-latest"},
 		"python": {"3.11", "3.12", "3.13", "3.14"},
 	} {
 		actual := workflowYAMLValue(matrix, key)
@@ -659,22 +662,182 @@ func TestRequiredCIGateIncludesFullPythonOptionalExtrasMatrix(t *testing.T) {
 		t.Errorf("all-extras test selects %v, want %v", testExtras, expectedExtras)
 	}
 
+	macAllExtras := workflowYAMLValue(jobs, "python-all-extras-macos")
+	if macAllExtras == nil {
+		t.Fatal("single-runner macOS Python all-extras job is missing")
+	}
+	if workflowYAMLValue(macAllExtras, "if") != nil {
+		t.Error("macOS Python all-extras validation must not be conditionally skipped")
+	}
+	if workflowYAMLScalar(macAllExtras, "runs-on") != "macos-latest" ||
+		workflowYAMLScalar(workflowYAMLValue(macAllExtras, "env"), "GOTOOLCHAIN") != "local" {
+		t.Error("macOS Python all-extras job must use macos-latest and the Go version pinned by go.mod")
+	}
+	macStrategy := workflowYAMLValue(macAllExtras, "strategy")
+	if macStrategy != nil {
+		t.Error("macOS Python all-extras profiles must share one runner instead of a job matrix")
+	}
+	if workflowYAMLScalar(macAllExtras, "timeout-minutes") != "180" {
+		t.Error("single-runner macOS all-extras validation must allow time for all four Python profiles")
+	}
+	macPermissions := workflowYAMLValue(macAllExtras, "permissions")
+	if macPermissions == nil || macPermissions.Kind != yaml.MappingNode || workflowYAMLScalar(macPermissions, "contents") != "read" || len(macPermissions.Content) != 2 {
+		t.Error("macOS Python all-extras job must have only contents:read permission")
+	}
+	macSteps := workflowYAMLValue(macAllExtras, "steps")
+	if macSteps == nil || macSteps.Kind != yaml.SequenceNode {
+		t.Fatal("macOS Python all-extras job has no steps")
+	}
+	macGoSetupFound := false
+	macPythonSetupFound := false
+	macUVSetupFound := false
+	macPythonVersions := make(map[string]bool)
+	macPythonSuites := make(map[string]bool)
+	wantMacPythonVersions := map[string]bool{"3.11": true, "3.12": true, "3.13": true, "3.14": true}
+	for _, step := range macSteps.Content {
+		name := workflowYAMLScalar(step, "name")
+		run := workflowYAMLScalar(step, "run")
+		if name == "set up go from go.mod" {
+			macGoSetupFound = workflowYAMLScalar(step, "uses") == "actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e" &&
+				workflowYAMLScalar(workflowYAMLValue(step, "with"), "go-version-file") == "go.mod"
+		}
+		if name == "set up all supported python versions" {
+			macPythonSetupFound = workflowYAMLScalar(step, "uses") == "actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97"
+			for _, version := range strings.Fields(workflowYAMLScalar(workflowYAMLValue(step, "with"), "python-version")) {
+				macPythonVersions[version] = true
+			}
+		}
+		if name == "set up pinned uv and validate the lock" {
+			macUVSetupFound = strings.Contains(run, "uv==0.11.7") && strings.Contains(run, "uv lock --check")
+		}
+		for _, version := range []string{"3.11", "3.12", "3.13", "3.14"} {
+			if name != "run python "+version+" full all-extras suite" {
+				continue
+			}
+			macPythonSuites[version] = true
+			if !strings.Contains(run, "uv sync --locked --python "+version) ||
+				!strings.Contains(run, "uv run --locked --python "+version) ||
+				!strings.Contains(run, "python -m pytest -q") ||
+				!strings.Contains(run, "sys.version_info[:2] == ("+strings.Replace(version, ".", ", ", 1)+")") ||
+				!strings.Contains(run, `rm -rf "$uv_project_environment"`) {
+				t.Errorf("macOS Python %s suite must verify the interpreter, sync locked extras, run pytest, and clean its temporary environment", version)
+			}
+			if !sameStringSet(matchesToSet(extraPattern.FindAllStringSubmatch(run, -1)), expectedExtras) {
+				t.Errorf("macOS Python %s suite must select every declared extra", version)
+			}
+			stepEnv := workflowYAMLValue(step, "env")
+			if workflowYAMLScalar(stepEnv, "THREADFORGE_REQUIRE_ENGINEERING_GATEWAY_HTTP") != "1" ||
+				workflowYAMLScalar(stepEnv, "UV_PROJECT_ENVIRONMENT") != "${{ runner.temp }}/threadforge-python-macos-"+version {
+				t.Errorf("macOS Python %s suite must require the Engineering gateway integration and isolate its temporary environment", version)
+			}
+		}
+	}
+	if !macGoSetupFound || !macPythonSetupFound || !macUVSetupFound {
+		t.Errorf("macOS all-extras single-runner prerequisites missing: go=%t python=%t uv-lock=%t", macGoSetupFound, macPythonSetupFound, macUVSetupFound)
+	}
+	if !sameStringSet(macPythonVersions, wantMacPythonVersions) {
+		t.Errorf("macOS setup-python profiles = %v, want all supported versions", macPythonVersions)
+	}
+	if !sameStringSet(macPythonSuites, wantMacPythonVersions) {
+		t.Errorf("macOS all-extras suite profiles = %v, want all supported versions", macPythonSuites)
+	}
+
+	nodeAudit := workflowYAMLValue(jobs, "node-vulnerability-audit")
+	if nodeAudit == nil {
+		t.Fatal("required Node dependency audit job is missing")
+	}
+	if workflowYAMLValue(nodeAudit, "if") != nil {
+		t.Error("Node dependency audit must not be conditionally skipped")
+	}
+	nodePermissions := workflowYAMLValue(nodeAudit, "permissions")
+	if nodePermissions == nil || nodePermissions.Kind != yaml.MappingNode || workflowYAMLScalar(nodePermissions, "contents") != "read" || len(nodePermissions.Content) != 2 {
+		t.Error("Node dependency audit must have only contents:read permission")
+	}
+	nodeAuditSteps := workflowYAMLValue(nodeAudit, "steps")
+	if nodeAuditSteps == nil || nodeAuditSteps.Kind != yaml.SequenceNode {
+		t.Fatal("Node dependency audit job has no steps")
+	}
+	nodeStrategy := workflowYAMLValue(nodeAudit, "strategy")
+	nodeMatrix := workflowYAMLValue(nodeStrategy, "matrix")
+	if workflowYAMLScalar(nodeStrategy, "fail-fast") != "false" {
+		t.Error("Node audit matrix must continue auditing both lockfiles if one audit fails")
+	}
+	nodeIncludes := workflowYAMLValue(nodeMatrix, "include")
+	if nodeIncludes == nil || nodeIncludes.Kind != yaml.SequenceNode {
+		t.Fatal("Node dependency audit matrix has no include list")
+	}
+	nodeAuditDirectories := map[string]bool{}
+	for _, entry := range nodeIncludes.Content {
+		nodeAuditDirectories[workflowYAMLScalar(entry, "directory")] = true
+	}
+	if !sameStringSet(nodeAuditDirectories, map[string]bool{"adapters": true, "adapters/browser-extension": true}) {
+		t.Errorf("Node audit matrix directories = %v, want both npm lockfile roots", nodeAuditDirectories)
+	}
+	npmAuditCommands := 0
+	for _, step := range nodeAuditSteps.Content {
+		if strings.Contains(workflowYAMLScalar(step, "run"), "npm audit --audit-level=low") {
+			npmAuditCommands++
+		}
+	}
+	if npmAuditCommands != 1 {
+		t.Errorf("Node dependency audit matrix must run one low-threshold audit per npm lockfile, got %d audit commands", npmAuditCommands)
+	}
+
+	testJob := workflowYAMLValue(jobs, "test")
+	testSteps := workflowYAMLValue(testJob, "steps")
+	if testSteps == nil || testSteps.Kind != yaml.SequenceNode {
+		t.Fatal("required test matrix has no steps")
+	}
+	for _, step := range testSteps.Content {
+		if strings.Contains(workflowYAMLScalar(step, "run"), "npm audit") {
+			t.Error("Node vulnerability audits must not short-circuit the cross-platform functional test matrix")
+		}
+	}
+
 	gate := workflowYAMLValue(jobs, "required-ci")
 	needs := workflowYAMLValue(gate, "needs")
 	if needs == nil || needs.Kind != yaml.SequenceNode {
 		t.Fatal("Required CI gate must declare its dependencies")
 	}
 	gateNeedsExtras := false
+	gateNeedsMacExtras := false
 	gateNeedsCodeQL := false
+	gateNeedsNodeAudit := false
 	for _, item := range needs.Content {
 		gateNeedsExtras = gateNeedsExtras || item.Value == "python-all-extras"
+		gateNeedsMacExtras = gateNeedsMacExtras || item.Value == "python-all-extras-macos"
 		gateNeedsCodeQL = gateNeedsCodeQL || item.Value == "codeql"
+		gateNeedsNodeAudit = gateNeedsNodeAudit || item.Value == "node-vulnerability-audit"
 	}
 	if !gateNeedsExtras {
 		t.Error("Required CI gate must depend on the Python all-extras job")
 	}
+	if !gateNeedsMacExtras {
+		t.Error("Required CI gate must depend on the single-runner macOS Python all-extras job")
+	}
 	if !gateNeedsCodeQL {
 		t.Error("Required CI gate must depend on CodeQL security analysis")
+	}
+	if !gateNeedsNodeAudit {
+		t.Error("Required CI gate must depend on the Node dependency audit")
+	}
+	for _, jobID := range []string{
+		"python-license-evidence",
+		"release-candidate",
+		"browser-extension-candidate",
+		"engineering-runtime-sbom",
+	} {
+		job := workflowYAMLValue(jobs, jobID)
+		jobNeeds := workflowYAMLValue(job, "needs")
+		jobNeedsNodeAudit := false
+		if jobNeeds != nil && jobNeeds.Kind == yaml.SequenceNode {
+			for _, item := range jobNeeds.Content {
+				jobNeedsNodeAudit = jobNeedsNodeAudit || item.Value == "node-vulnerability-audit"
+			}
+		}
+		if !jobNeedsNodeAudit {
+			t.Errorf("release job %q must require the Node vulnerability audit", jobID)
+		}
 	}
 	gateSteps := workflowYAMLValue(gate, "steps")
 	if gateSteps == nil || gateSteps.Kind != yaml.SequenceNode || len(gateSteps.Content) == 0 {
@@ -684,15 +847,27 @@ func TestRequiredCIGateIncludesFullPythonOptionalExtrasMatrix(t *testing.T) {
 	if !strings.Contains(workflowYAMLScalar(env, "PYTHON_EXTRAS_RESULT"), "needs.python-all-extras.result") {
 		t.Error("Required CI gate must consume the all-extras job result")
 	}
+	if !strings.Contains(workflowYAMLScalar(env, "PYTHON_EXTRAS_MAC_RESULT"), "needs.python-all-extras-macos.result") {
+		t.Error("Required CI gate must consume the macOS all-extras job result")
+	}
 	if !strings.Contains(workflowYAMLScalar(env, "CODEQL_RESULT"), "needs.codeql.result") {
 		t.Error("Required CI gate must consume the CodeQL result")
+	}
+	if !strings.Contains(workflowYAMLScalar(env, "NODE_AUDIT_RESULT"), "needs.node-vulnerability-audit.result") {
+		t.Error("Required CI gate must consume the Node audit result")
 	}
 	run := workflowYAMLScalar(gateSteps.Content[0], "run")
 	if !strings.Contains(run, `"$python_extras_result" != "success"`) {
 		t.Error("Required CI gate must fail when the all-extras job does not succeed")
 	}
+	if !strings.Contains(run, `"$python_extras_mac_result" != "success"`) {
+		t.Error("Required CI gate must fail when the macOS all-extras job does not succeed")
+	}
 	if !strings.Contains(run, `"$codeql_result" != "success"`) {
 		t.Error("Required CI gate must fail when CodeQL does not succeed")
+	}
+	if !strings.Contains(run, `"$node_audit_result" != "success"`) {
+		t.Error("Required CI gate must fail when the Node vulnerability audit does not succeed")
 	}
 }
 

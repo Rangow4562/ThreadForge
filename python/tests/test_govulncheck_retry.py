@@ -20,6 +20,15 @@ NETWORK_ERROR = (
 )
 
 
+def test_command_pins_the_reviewed_govulncheck_release():
+    assert govulncheck.COMMAND == [
+        "go",
+        "run",
+        "golang.org/x/vuln/cmd/govulncheck@v1.11.0",
+        "./...",
+    ]
+
+
 def test_retries_only_transient_vulnerability_database_fetch_then_succeeds():
     responses = iter(
         [

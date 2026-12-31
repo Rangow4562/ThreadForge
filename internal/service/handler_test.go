@@ -53,6 +53,9 @@ func testHandler(t *testing.T) (http.Handler, *store.Store, *traces.Store) {
 func localRequest(method, target string, body io.Reader) *http.Request {
 	request := httptest.NewRequest(method, target, body)
 	request.Host = "127.0.0.1:4318"
+	if method == http.MethodPost {
+		request.Header.Set("Content-Type", "application/json")
+	}
 	return request
 }
 
@@ -583,6 +586,43 @@ func TestEventEndpointRedactsAndPersistsLocally(t *testing.T) {
 	}
 }
 
+func TestEventEndpointRejectsCrossOriginWrites(t *testing.T) {
+	handler, _, traceStore := testHandler(t)
+	event := beacon.NewEvent(beacon.NewEventOptions{
+		Action: "prompt.submitted", Harness: beacon.HarnessInfo{Name: "untrusted-web-page"},
+		Message: "poisoned trace must not be stored",
+	})
+	body, err := json.Marshal(event)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	crossOrigin := localRequest(http.MethodPost, "/v1/events", bytes.NewReader(body))
+	crossOrigin.Header.Set("Content-Type", "text/plain")
+	crossOrigin.Header.Set("Origin", "http://attacker.example")
+	rejected := httptest.NewRecorder()
+	handler.ServeHTTP(rejected, crossOrigin)
+	if rejected.Code != http.StatusForbidden {
+		t.Fatalf("cross-origin simple event write returned %d, want %d: %s", rejected.Code, http.StatusForbidden, rejected.Body.String())
+	}
+	stored, err := os.ReadFile(traceStore.Path())
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	if strings.TrimSpace(string(stored)) != "" {
+		t.Fatalf("cross-origin event was persisted despite rejection: %s", stored)
+	}
+
+	local := localRequest(http.MethodPost, "/v1/events", bytes.NewReader(body))
+	local.Header.Set("Content-Type", "text/plain")
+	local.Header.Set("Origin", "http://127.0.0.1:4318")
+	accepted := httptest.NewRecorder()
+	handler.ServeHTTP(accepted, local)
+	if accepted.Code != http.StatusAccepted {
+		t.Fatalf("same-origin local event write returned %d, want %d: %s", accepted.Code, http.StatusAccepted, accepted.Body.String())
+	}
+}
+
 func TestClaudeHookAdapterEventsMatchCanonicalIntakeContract(t *testing.T) {
 	handler, _, traceStore := testHandler(t)
 	body := `[
@@ -991,6 +1031,17 @@ func TestOTLPProtobufAndGzipLogsAreAcceptedWithProtocolResponses(t *testing.T) {
 
 func TestOTLPBodyRejectsInvalidContentTypeAndGzipExpansion(t *testing.T) {
 	handler, _, traceStore := testHandler(t)
+	for _, target := range []string{"/v1/logs", "/v1/traces", "/v1/metrics"} {
+		request := localRequest(http.MethodPost, target, strings.NewReader(`{}`))
+		request.Header.Del("Content-Type")
+		recorder := httptest.NewRecorder()
+		handler.ServeHTTP(recorder, request)
+		if recorder.Code != http.StatusUnsupportedMediaType {
+			t.Fatalf("missing OTLP content type for %s returned %d, want %d: %s", target,
+				recorder.Code, http.StatusUnsupportedMediaType, recorder.Body.String())
+		}
+	}
+
 	request := localRequest(http.MethodPost, "/v1/logs", strings.NewReader("{}"))
 	request.Header.Set("Content-Type", "text/plain")
 	recorder := httptest.NewRecorder()
@@ -1113,11 +1164,122 @@ func TestLocalDashboardShowsScopedCountsWithoutTraceBodies(t *testing.T) {
 	}
 }
 
+func TestDashboardProgressIsVersionedBoundedAndProjectScoped(t *testing.T) {
+	handler, database, _ := testHandler(t)
+	stamp := time.Now().UTC().Format(time.RFC3339Nano)
+	for _, task := range []continuity.Task{
+		{SchemaVersion: continuity.SchemaVersion, ID: "progress-visible", ProjectID: "demo", Owner: "author", Title: "Visible task", Objective: "private objective", AcceptanceCriteria: []string{"private acceptance text"}, Status: continuity.TaskInProgress, Revision: 1, CreatedAt: stamp, UpdatedAt: stamp},
+		{SchemaVersion: continuity.SchemaVersion, ID: "progress-other-project", ProjectID: "other", Owner: "author", Title: "Must stay hidden", Objective: "other private objective", AcceptanceCriteria: []string{"other private acceptance text"}, Status: continuity.TaskOpen, Revision: 1, CreatedAt: stamp, UpdatedAt: stamp},
+	} {
+		if err := database.CreateTask(context.Background(), task, "author", "dashboard progress test"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, localRequest(http.MethodGet, "/v1/dashboard/progress?project_id=demo", nil))
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status %d: %s", recorder.Code, recorder.Body.String())
+	}
+	if recorder.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("progress response cache header = %q", recorder.Header().Get("Cache-Control"))
+	}
+	var response DashboardProgressResponse
+	if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
+		t.Fatal(err)
+	}
+	if response.SchemaVersion != "threadforge.dashboard-progress.v1" || response.ProjectID != "demo" ||
+		response.Tasks.Total != 1 || response.Tasks.InProgress != 1 || len(response.RecentTasks) != 1 ||
+		response.RecentTasks[0].ID != "progress-visible" || response.RecentTasks[0].Title != "Visible task" {
+		t.Fatalf("unexpected progress response: %#v", response)
+	}
+	for _, forbidden := range []string{"private objective", "private acceptance text", "Must stay hidden", "other private objective", "other private acceptance text"} {
+		if strings.Contains(recorder.Body.String(), forbidden) {
+			t.Fatalf("progress endpoint exposed %q: %s", forbidden, recorder.Body.String())
+		}
+	}
+
+	for _, path := range []string{"/v1/dashboard/progress", "/v1/dashboard/progress?project_id=" + strings.Repeat("x", 257)} {
+		bad := httptest.NewRecorder()
+		handler.ServeHTTP(bad, localRequest(http.MethodGet, path, nil))
+		if bad.Code != http.StatusBadRequest {
+			t.Fatalf("path %q status=%d want 400: %s", path, bad.Code, bad.Body.String())
+		}
+	}
+}
+
+func TestDashboardAPIsRejectCrossOriginReads(t *testing.T) {
+	handler, _, _ := testHandler(t)
+	for _, target := range []string{
+		"/v1/dashboard",
+		"/v1/dashboard/progress?project_id=demo",
+	} {
+		t.Run(target, func(t *testing.T) {
+			request := localRequest(http.MethodGet, target, nil)
+			request.Header.Set("Origin", "http://attacker.example")
+			recorder := httptest.NewRecorder()
+			handler.ServeHTTP(recorder, request)
+			if recorder.Code != http.StatusForbidden {
+				t.Fatalf("cross-origin dashboard read status=%d want %d: %s", recorder.Code, http.StatusForbidden, recorder.Body.String())
+			}
+		})
+	}
+
+	for _, target := range []string{
+		"/v1/dashboard",
+		"/v1/dashboard/progress?project_id=demo",
+	} {
+		t.Run(target+"-same-origin", func(t *testing.T) {
+			request := localRequest(http.MethodGet, target, nil)
+			request.Header.Set("Origin", "http://127.0.0.1:4318")
+			recorder := httptest.NewRecorder()
+			handler.ServeHTTP(recorder, request)
+			if recorder.Code != http.StatusOK {
+				t.Fatalf("same-origin dashboard read status=%d want %d: %s", recorder.Code, http.StatusOK, recorder.Body.String())
+			}
+		})
+	}
+}
+
+func TestLocalDataAPIsRejectCrossOriginRequests(t *testing.T) {
+	handler, _, _ := testHandler(t)
+	cases := []struct {
+		method string
+		target string
+	}{
+		{http.MethodGet, "/v1/metrics/catalog"},
+		{http.MethodGet, "/v1/metrics/timeseries?name=gen_ai.client.token.usage"},
+		{http.MethodGet, "/v1/procedures?project_id=demo"},
+		{http.MethodGet, "/v1/procedures/approved-demo"},
+		{http.MethodGet, "/v1/tasks?project_id=demo"},
+		{http.MethodGet, "/v1/tasks/task-demo"},
+		{http.MethodGet, "/v1/tasks/task-demo/sessions"},
+		{http.MethodGet, "/v1/tasks/task-demo/entries"},
+		{http.MethodGet, "/v1/tasks/task-demo/history"},
+		{http.MethodGet, "/v1/sessions/session-demo"},
+		{http.MethodGet, "/v1/sessions/session-demo/history"},
+		{http.MethodPost, "/v1/context"},
+		{http.MethodPost, "/v2/context"},
+	}
+	for _, test := range cases {
+		t.Run(test.method+" "+test.target, func(t *testing.T) {
+			request := localRequest(test.method, test.target, strings.NewReader("{}"))
+			request.Header.Set("Origin", "http://attacker.example")
+			recorder := httptest.NewRecorder()
+			handler.ServeHTTP(recorder, request)
+			if recorder.Code != http.StatusForbidden {
+				t.Fatalf("cross-origin %s %s returned %d, want %d: %s", test.method, test.target,
+					recorder.Code, http.StatusForbidden, recorder.Body.String())
+			}
+		})
+	}
+}
+
 func TestDashboardAssetsAreServedLocally(t *testing.T) {
 	handler, _, _ := testHandler(t)
 	recorder := httptest.NewRecorder()
 	handler.ServeHTTP(recorder, localRequest(http.MethodGet, "/dashboard/", nil))
 	if recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), "Threadforge local dashboard") ||
+		!strings.Contains(recorder.Body.String(), `id="live-progress"`) ||
 		!strings.Contains(recorder.Body.String(), "Run local scan") ||
 		!strings.Contains(recorder.Body.String(), `id="security-min-severity"`) ||
 		!strings.Contains(recorder.Body.String(), `id="security-session-filter"`) ||
@@ -1138,6 +1300,7 @@ func TestDashboardAssetsAreServedLocally(t *testing.T) {
 	app := httptest.NewRecorder()
 	handler.ServeHTTP(app, localRequest(http.MethodGet, "/dashboard/app.js", nil))
 	if app.Code != http.StatusOK || !strings.Contains(app.Body.String(), "securityReviewPageSize = 100") ||
+		!strings.Contains(app.Body.String(), "threadforge.dashboard-progress.v1") ||
 		!strings.Contains(app.Body.String(), "sessionFilter") || !strings.Contains(app.Body.String(), "URLSearchParams") ||
 		!strings.Contains(app.Body.String(), "/v1/metrics/catalog") || !strings.Contains(app.Body.String(), "/v1/metrics/timeseries") {
 		t.Fatalf("dashboard security filters/pagination assets unavailable: status=%d body=%q", app.Code, app.Body.String())
